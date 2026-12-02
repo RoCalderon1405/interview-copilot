@@ -36,7 +36,6 @@ from .application.stt import (FeedResult, SpeechUnavailable, SpeechFailure, Spee
 from .infrastructure.deepseek import DEEPSEEK_MODELS
 from .infrastructure.vosk import VoskModelCache, MODEL_DIRECTORIES, default_models_root, _final_result
 from .bootstrap import (
-    cloud_llm_enabled,
     create_deepgram_provider,
     create_deepseek_generation_service,
     create_whisper_provider,
@@ -1768,12 +1767,6 @@ def create_live_token(session_id: str, request: LiveTokenRequest, http_request: 
             raise HTTPException(status_code=400, detail="Select one supported DeepSeek model; no implicit model is used.")
         if not windows_cloud_llm_supported():
             raise HTTPException(status_code=503, detail="Cloud language models are available only in the Windows development flow.")
-        if not cloud_llm_enabled():
-            raise HTTPException(status_code=503, detail=(
-                "Cloud language models are disabled by the backend developer gate. "
-                "Set COPILOT_ALLOW_CLOUD_LLM=true for the backend and restart; "
-                "explicit per-session selection and consent are still required."
-            ))
     elif llm_model is not None:
         raise HTTPException(status_code=400, detail="The local Ollama model is fixed by backend configuration.")
     runtime: LiveRuntime = http_request.app.state.live

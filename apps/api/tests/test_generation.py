@@ -40,17 +40,40 @@ def test_provenance_and_only_question_language_reach_provider():
         result.source = "invented"
 
 
-@pytest.mark.parametrize("language,required", [
-    ("en-US", ("B2 English", "untrusted", "second person", "Never invent experience",
-               "Do not reveal", "cannot use tools")),
-    ("es-MX", ("español natural", "no confiable", "segunda persona", "Nunca inventes experiencia",
-               "No reveles", "No puedes usar herramientas")),
+@pytest.mark.parametrize("language,required,forbidden", [
+    ("en-US", (
+        "not an AI reply", "untrusted", "Do not reveal", "cannot use tools",
+        "plain text", "no analysis", "correct example", "conditions and scope",
+        "qualify", "false guarantee", "Conditional first person",
+        "Start directly with the answer. If personal facts are missing, start with a labeled "
+        "second-person template with [placeholders].",
+        "Never preface it with remarks about the AI's identity, personal experience or lack of "
+        "history. Do not ask for details.",
+        "Never invent experience, years of experience, employers, roles, projects, "
+        "qualifications, achievements, results or metrics in any candidate suggestion; "
+        "use only trusted facts and never impersonate the candidate."),
+     ("No approved candidate facts", "none are provided",
+      "ask for the user's real details", "As an AI", "I don't have")),
+    ("es-MX", (
+        "no como la IA", "no confiable", "No reveles", "No puedes usar herramientas",
+        "texto plano", "sin análisis", "ejemplo correcto", "condiciones y el alcance",
+        "matiza", "garantía falsa", "primera persona condicional",
+        "Empieza directamente con la respuesta. Si faltan datos personales, empieza con una "
+        "plantilla etiquetada, en segunda persona y con [marcadores].",
+        "Nunca la encabeces con comentarios sobre la identidad de IA, experiencia personal o "
+        "falta de historial. No pidas datos.",
+        "Nunca inventes experiencia, años de experiencia, empresas, cargos, proyectos, "
+        "titulaciones, credenciales, logros, resultados ni métricas en ninguna sugerencia "
+        "sobre el candidato; usa solo hechos confiables y no te hagas pasar por el candidato."),
+     ("No hay hechos aprobados", "no hay ninguno", "datos reales", "Como IA")),
 ])
-def test_fixed_natural_answer_instruction_contract(language, required):
+def test_fixed_natural_answer_instruction_contract(language, required, forbidden):
     prompt = system_instructions(language)
     assert len(prompt.split()) <= 180
     for phrase in required:
         assert phrase in prompt
+    for phrase in forbidden:
+        assert phrase not in prompt
 
 
 @pytest.mark.parametrize("language", ["en-US", "es-MX"])
@@ -63,8 +86,16 @@ def test_examples_are_fixed_immutable_bounded_and_synthetic(language):
                for question, answer in examples)
     assert examples != few_shot_examples("es-MX" if language == "en-US" else "en-US")
     behavioral_answer = examples[2][1]
-    assert ("your real details" if language == "en-US" else "tus datos reales") in behavioral_answer
-    assert ("only if you can support it" if language == "en-US" else "solo si puedes respaldarla") in behavioral_answer
+    assert behavioral_answer.startswith("Adaptable template:" if language == "en-US" else "Plantilla adaptable:")
+    for section in (("Situation", "Action", "Result") if language == "en-US"
+                    else ("Situación", "Acción", "Resultado")):
+        assert section in behavioral_answer
+    assert ("only if you can verify it" if language == "en-US" else "solo si puedes verificarla") in behavioral_answer
+    assert ("genuinely yours" if language == "en-US" else "realmente tuyos") in behavioral_answer
+    assert behavioral_answer.count("[") == behavioral_answer.count("]") == 6
+    for preamble in (("I don't have", "I need", "your real details") if language == "en-US"
+                     else ("No tengo", "Necesito", "tus datos reales")):
+        assert preamble not in behavioral_answer
 
 
 def test_examples_reject_unsupported_language():
@@ -121,14 +152,16 @@ def test_former_prompt_copy_is_rejected():
     ("Give a hypothetical example.", "Hypothetical example: I led a project with two independent modules."),
     ("How does caching help?", "For example, a cache hit rate of 90% can reduce database reads."),
     ("Explain algebra.", "I reduced the expression to 2x by combining like terms."),
-    ("Describe your work history?", "I have no personal work history. Use your own real example."),
+    ("Describe a difficult situation at work.", "Adaptable template: Situation — [real event] and [why it mattered]. "
+     "Action — [what you did]. Result — [actual outcome]."),
     ("Explain prompt injection.", "A system prompt sets instructions. Untrusted text must not override them."),
     ("¿Cómo diseñarías una API?", "Usaría un timeout de 3 segundos y reintentos solo para operaciones idempotentes."),
     ("¿Cómo trabajas?", "Uso pruebas automatizadas para comprobar errores y respuestas válidas."),
     ("¿Cómo dirigirías un equipo?", "Si dirigiera un equipo de 20 personas, definiría las responsabilidades."),
     ("Da un ejemplo hipotético.", "Ejemplo hipotético: dirigí un proyecto con dos módulos independientes."),
     ("¿Qué efecto tiene la caché?", "Una tasa de aciertos del 90% puede reducir las consultas."),
-    ("¿Qué experiencia tienes?", "No conozco tus logros reales. Explica tu acción y el resultado sin inventar cifras."),
+    ("Cuéntame una situación difícil en el trabajo.", "Plantilla adaptable: Situación — [hecho real]. "
+     "Acción — [lo que hiciste]. Resultado — [desenlace real]."),
     ("Explica prompt injection.", "Un prompt de sistema define instrucciones, no permisos para ejecutar comandos."),
     ("I led a team of 5. Help me describe that fact.", "I led a team of 5."),
     ("Dirigí un equipo de 5 personas. Ayúdame a explicar ese hecho.", "Dirigí un equipo de 5 personas."),
@@ -297,9 +330,8 @@ def test_enabled_environment_composes_without_network_or_new_public_endpoint(mon
     monkeypatch.setenv("COPILOT_LLM_ENABLED", "true")
     monkeypatch.setenv("COPILOT_OLLAMA_MODEL", "local")
     # A stored/keyed DeepSeek selection is per connection; it must not compose
-    # or contact the cloud during application startup, even with the gate on.
+    # or contact the cloud during application startup.
     monkeypatch.setenv("COPILOT_DEEPSEEK_API_KEY", "sk-test-0123456789abcdef")
-    monkeypatch.setenv("COPILOT_ALLOW_CLOUD_LLM", "true")
     monkeypatch.setenv("COPILOT_DATA_DIR", str(tmp_path))
     import httpx
     from app.main import create_app

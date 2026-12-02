@@ -72,7 +72,7 @@ function harness({selected = 'vosk', available = true, deferCapture = false, bri
     deepgram: deepgram ?? {languages: {'en-US': {available}}},
   }, llm: llm ?? {default_provider: 'ollama', providers: {
     ollama: {available: false},
-    deepseek: {configured: false, credential_source: 'none', gate_enabled: true,
+    deepseek: {configured: false, credential_source: 'none',
       configuration_error: null, available: false},
   }}};
   const translationContext = {window:{}};
@@ -472,20 +472,18 @@ test('DeepSeek local configuration errors are visible without implying remote ve
   }
 });
 
-test('backend cloud gate blocks Start distinctly from OS support and names the opt-in', async () => {
+test('unsupported runtime blocks cloud Start while local configuration warnings do not', async () => {
   const h = harness({bridge: true, llm: {default_provider: 'ollama', providers: {
     ollama: {available: false},
-    deepseek: {configured: true, credential_source: 'windows', gate_enabled: false,
-      configuration_error: 'cloud_llm_disabled', available: false},
+    deepseek: {configured: false, credential_source: 'none',
+      configuration_error: 'windows_required', available: false},
   }}});
   await new Promise(resolve => setImmediate(resolve));
   h.element('llm-provider').value = 'deepseek';
   h.element('llm-provider').handlers.change();
   assert.equal(h.element('start').disabled, true);
   assert.equal(h.element('llm-consent').disabled, true);
-  assert.match(h.element('llm-status').textContent, /COPILOT_ALLOW_CLOUD_LLM=true/);
-  assert.match(h.element('llm-status').textContent, /selecciona Ollama local/);
-  assert.doesNotMatch(h.element('llm-status').textContent, /flujo de desarrollo de Windows/);
+  assert.match(h.element('llm-status').textContent, /flujo de desarrollo de Windows.*Selecciona Ollama local/);
   h.element('llm-provider').value = 'ollama';
   h.element('llm-provider').handlers.change();
   assert.equal(h.element('start').disabled, false);
@@ -493,7 +491,7 @@ test('backend cloud gate blocks Start distinctly from OS support and names the o
 
   const timeout = harness({bridge: true, llm: {default_provider: 'ollama', providers: {
     ollama: {available: false},
-    deepseek: {configured: true, credential_source: 'windows', gate_enabled: true,
+    deepseek: {configured: true, credential_source: 'windows',
       configuration_error: 'invalid_generation_timeout', available: false},
   }}});
   await new Promise(resolve => setImmediate(resolve));

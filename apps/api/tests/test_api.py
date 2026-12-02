@@ -7,7 +7,9 @@ from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from reportlab.pdfgen.canvas import Canvas
 
+from app import parsers
 from app.main import create_app
+from app.parsers import parse_file
 
 
 @pytest.fixture
@@ -196,6 +198,95 @@ def test_docx_qa_table(client):
     assert upload(client, 'table.docx', stream.getvalue()).status_code == 201
     found = client.post('/answers', json={'question': 'What is CORS?'}).json()
     assert found['answer'] == 'CORS is a browser security mechanism.'
+
+
+def test_docx_consecutive_paragraph_qa_in_all_labels_via_api(client):
+    doc = Document()
+    pairs = [('Q', 'A'), ('question', 'answer'), ('Pregunta', 'Respuesta')]
+    for index in range(40):
+        question_label, answer_label = pairs[index % 3]
+        doc.add_paragraph(f'{question_label}: synthetic question {index}?')
+        doc.add_paragraph(f'{answer_label}: synthetic answer {index}.')
+    stream = io.BytesIO()
+    doc.save(stream)
+    imported = upload(client, 'pairs.docx', stream.getvalue())
+    assert imported.status_code == 201 and imported.json()['entry_count'] == 40
+    document_id = imported.json()['id']
+    status = client.get('/semantic/status').json()
+    assert status['questions'] == 40 and status['indexed'] == 0
+    for index, location in [(0, 'Párrafos · párrafos 1-2'), (1, 'Párrafos · párrafos 3-4'),
+                            (2, 'Párrafos · párrafos 5-6')]:
+        found = client.post('/answers', json={'question': f'synthetic question {index}?'}).json()
+        assert found['status'] == 'found' and found['answer'] == f'synthetic answer {index}.'
+        assert found['source'] == {
+            'document_id': document_id, 'document_name': 'pairs.docx', 'location': location,
+        }
+
+
+def test_docx_mixed_paragraph_pairs_keep_prose_and_never_cross_a_block():
+    doc = Document()
+    doc.add_paragraph('Introductory prose for the mixed document.')
+    doc.add_paragraph('Question: What is a mutex?')
+    doc.add_paragraph('Answer: A mutex guards shared state.')
+    doc.add_paragraph('Q:')
+    doc.add_paragraph('A: Loose answer preceded by an empty question label.')
+    doc.add_paragraph('')
+    doc.add_paragraph('Q: What is a valid question with an empty answer?')
+    doc.add_paragraph('A:')
+    doc.add_paragraph('')
+    doc.add_paragraph('Q: What is an empty-paragraph barrier?')
+    doc.add_paragraph('')
+    doc.add_paragraph('A: This answer must not pair across an empty paragraph.')
+    doc.add_paragraph('Q: What is a table barrier?')
+    table = doc.add_table(rows=0, cols=2)
+    for left, right in [('Pregunta', 'Respuesta'), ('¿Qué es CORS?', 'CORS es un mecanismo de seguridad.')]:
+        cells = table.add_row().cells
+        cells[0].text, cells[1].text = left, right
+    doc.add_paragraph('A: This answer must not pair across the table.')
+    doc.add_paragraph('Trailing prose after a loose answer.')
+    stream = io.BytesIO()
+    doc.save(stream)
+
+    entries = parse_file('mixed.docx', stream.getvalue())
+    qa = [entry for entry in entries if entry.kind == 'qa']
+    texts = [entry for entry in entries if entry.kind == 'text']
+    assert [(entry.question, entry.answer, entry.location) for entry in qa] == [
+        ('What is a mutex?', 'A mutex guards shared state.', 'Párrafos · párrafos 2-3'),
+        ('¿Qué es CORS?', 'CORS es un mecanismo de seguridad.', 'Tabla 1 · fila 2'),
+    ]
+    assert [(entry.location, entry.body) for entry in texts] == [('Párrafos', (
+        'Introductory prose for the mixed document.\n'
+        'Q:\n'
+        'A: Loose answer preceded by an empty question label.\n'
+        'Q: What is a valid question with an empty answer?\n'
+        'A:\n'
+        'Q: What is an empty-paragraph barrier?\n'
+        'A: This answer must not pair across an empty paragraph.\n'
+        'Q: What is a table barrier?\n'
+        'A: This answer must not pair across the table.\n'
+        'Trailing prose after a loose answer.'
+    ))]
+
+
+def test_docx_pairs_take_the_shared_limit_before_prose_and_tables(monkeypatch):
+    doc = Document()
+    doc.add_paragraph('Cap prose before the pairs.')
+    for index in range(3):
+        doc.add_paragraph(f'Q: cap question {index}?')
+        doc.add_paragraph(f'A: cap answer {index}.')
+    table = doc.add_table(rows=0, cols=2)
+    for left, right in [('Question', 'Answer'), ('cap table question?', 'cap table answer.')]:
+        cells = table.add_row().cells
+        cells[0].text, cells[1].text = left, right
+    stream = io.BytesIO()
+    doc.save(stream)
+    monkeypatch.setattr(parsers, 'MAX_ITEMS', 2)
+
+    entries = parse_file('cap.docx', stream.getvalue())
+    assert [(entry.question, entry.answer) for entry in entries] == [
+        ('cap question 0?', 'cap answer 0.'),
+        ('cap question 1?', 'cap answer 1.'),
+    ]
 
 
 def test_practice_report_and_session_close(client):

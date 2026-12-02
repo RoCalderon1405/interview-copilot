@@ -129,9 +129,6 @@ function updateLlmStatus(data) {
     } else if (deepseek.configuration_error === 'windows_required') {
       blocked = true;
       text = 'DeepSeek solo está disponible en el flujo de desarrollo de Windows. Selecciona Ollama local para continuar. La búsqueda documental sigue disponible.';
-    } else if (deepseek.configuration_error === 'cloud_llm_disabled' || deepseek.gate_enabled === false) {
-      blocked = true;
-      text = 'La puerta de desarrollo del backend para IA cloud está desactivada. Define COPILOT_ALLOW_CLOUD_LLM=true en el backend y reinícialo, o selecciona Ollama local para continuar. Esto no envía nada: cada sesión sigue necesitando seleccionar DeepSeek y dar consentimiento. La búsqueda documental sigue disponible.';
     } else if (deepseek.configuration_error === 'invalid_environment') {
       text = 'COPILOT_DEEPSEEK_API_KEY es inválida y tiene prioridad sobre Windows. La búsqueda documental sigue disponible. La generación en la nube no se iniciará mientras la variable siga inválida. Corrige o elimina la variable y reinicia el backend.';
     } else if (deepseek.configuration_error === 'invalid_generation_timeout') {

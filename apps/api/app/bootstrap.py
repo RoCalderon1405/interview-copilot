@@ -19,7 +19,6 @@ from .infrastructure.windows_credentials import (
 )
 
 _DEEPSEEK_SPEC = CREDENTIAL_SPECS["deepseek"]
-CLOUD_LLM_ENV = "COPILOT_ALLOW_CLOUD_LLM"
 
 
 def create_whisper_provider() -> SpeechProvider:
@@ -35,16 +34,6 @@ def create_deepgram_provider() -> DeepgramProvider:
 def windows_cloud_llm_supported() -> bool:
     """Cloud LLM selection is limited to the supported Windows development flow."""
     return os.name == "nt"
-
-
-def cloud_llm_enabled(environ: Mapping[str, str] | None = None) -> bool:
-    """Require an explicit backend opt-in; installation/startup never enables cloud.
-
-    Only ``true`` or ``1`` (case-insensitive, surrounding whitespace ignored)
-    enables the gate. Missing, false or unrecognized values stay off.
-    """
-    settings = os.environ if environ is None else environ
-    return settings.get(CLOUD_LLM_ENV, "false").strip().casefold() in {"true", "1"}
 
 
 def _generation_timeout(settings: Mapping[str, str]) -> float:
@@ -89,13 +78,12 @@ def deepseek_availability(
     """
     settings = os.environ if environ is None else environ
     supported = os.name == "nt" if windows is None else windows
-    gate_enabled = cloud_llm_enabled(settings)
     models = sorted(DEEPSEEK_MODELS)
     if not supported:
         return {
             "provider": "deepseek", "available": False, "configured": False,
             "credential_source": "none", "configuration_error": "windows_required",
-            "gate_enabled": gate_enabled, "models": models,
+            "models": models,
             "detail": "DeepSeek selection is available only in the Windows development flow.",
         }
     store = credential_store or WindowsCredentialStore(
@@ -118,14 +106,10 @@ def deepseek_availability(
         except GenerationError:
             timeout_error = True
             error = error or "invalid_generation_timeout"
-    # The backend developer gate is independent of OS support and local key
-    # presence. Off is reported as such, never as an unsupported operating system.
-    if not gate_enabled:
-        error = "cloud_llm_disabled"
-    available = gate_enabled and configured and not timeout_error
-    if not gate_enabled:
-        detail = "Cloud LLM is disabled by the backend developer gate; no remote request is made."
-    elif timeout_error:
+    # Readiness is local configuration only: a stored key, a valid deadline and
+    # a supported runtime. Off-Windows remains an explicit cause.
+    available = configured and not timeout_error
+    if timeout_error:
         detail = "The local generation deadline is invalid; no remote request is performed."
     elif configured:
         detail = "DeepSeek is configured locally; remote authentication and billing are not verified."
@@ -134,7 +118,7 @@ def deepseek_availability(
     return {
         "provider": "deepseek", "available": available, "configured": configured,
         "credential_source": source, "configuration_error": error,
-        "gate_enabled": gate_enabled, "models": models, "detail": detail,
+        "models": models, "detail": detail,
     }
 
 
@@ -153,8 +137,7 @@ def create_deepseek_generation_service(
     """
     settings = os.environ if environ is None else environ
     supported = os.name == "nt" if windows is None else windows
-    if (not supported or not cloud_llm_enabled(settings)
-            or not isinstance(model, str) or model not in DEEPSEEK_MODELS):
+    if (not supported or not isinstance(model, str) or model not in DEEPSEEK_MODELS):
         raise GenerationError("not_configured")
     store = credential_store or WindowsCredentialStore(
         _DEEPSEEK_SPEC.target, validate=_DEEPSEEK_SPEC.validate

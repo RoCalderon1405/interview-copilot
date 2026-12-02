@@ -26,6 +26,11 @@ MAX_ITEMS = 30_000
 QUESTION_NAMES = {"question", "questions", "pregunta", "preguntas", "interview question"}
 ANSWER_NAMES = {"answer", "answers", "respuesta", "respuestas", "suggested answer"}
 
+# DOCX body paragraphs only: a label must start the paragraph and be followed by
+# a colon and non-empty text. Answers are never inferred across paragraphs.
+_DOCX_QUESTION_LINE = re.compile(r"(?i)^\s*(?:q|question|pregunta)\s*:\s*(.+)$")
+_DOCX_ANSWER_LINE = re.compile(r"(?i)^\s*(?:a|answer|respuesta)\s*:\s*(.+)$")
+
 
 def _header_role(value: str) -> str | None:
     """Recognize common EN/ES labels such as 'Pregunta (ES)' and 'Answer EN'."""
@@ -85,13 +90,15 @@ def _check_zip(payload: bytes) -> None:
         raise ValueError("Office document is not a valid ZIP container.") from exc
 
 
-def _chunks(text: str, location: str, max_chars: int = 1250, overlap: int = 150) -> list[ParsedEntry]:
+def _chunks(text: str, location: str, max_chars: int = 1250, overlap: int = 150,
+            *, max_items: int | None = None) -> list[ParsedEntry]:
     text = text.strip()
     if not text:
         return []
     result: list[ParsedEntry] = []
+    limit = MAX_ITEMS if max_items is None else min(MAX_ITEMS, max_items)
     start = 0
-    while start < len(text) and len(result) < MAX_ITEMS:
+    while start < len(text) and len(result) < limit:
         end = min(start + max_chars, len(text))
         if end < len(text):
             whitespace = text.rfind(" ", max(start + max_chars // 2, start), end)
@@ -165,8 +172,33 @@ def _parse_docx(payload: bytes) -> list[ParsedEntry]:
     _check_zip(payload)
     doc = Document(io.BytesIO(payload))
     entries: list[ParsedEntry] = []
-    paragraphs = [_clean(p.text) for p in doc.paragraphs if p.text.strip()]
-    entries.extend(_chunks("\n".join(paragraphs), "Párrafos"))
+    prose: list[str] = []
+    paragraphs = doc.paragraphs
+    index = 0
+    while index < len(paragraphs) and len(entries) < MAX_ITEMS:
+        paragraph = paragraphs[index]
+        text = _clean(paragraph.text)
+        question = _DOCX_QUESTION_LINE.match(text)
+        if question is not None and index + 1 < len(paragraphs):
+            following = paragraphs[index + 1]
+            # XML sibling identity keeps a table or any other block as a pair boundary.
+            if paragraph._p.getnext() is following._p:
+                answer = _DOCX_ANSWER_LINE.match(_clean(following.text))
+                if answer is not None:
+                    entries.append(ParsedEntry(
+                        "qa", question.group(1), answer.group(1), "",
+                        f"Párrafos · párrafos {index + 1}-{index + 2}",
+                    ))
+                    index += 2
+                    continue
+        if text:
+            prose.append(text)
+        index += 1
+    if len(entries) >= MAX_ITEMS:
+        return entries[:MAX_ITEMS]
+    entries.extend(_chunks("\n".join(prose), "Párrafos", max_items=MAX_ITEMS - len(entries)))
+    if len(entries) >= MAX_ITEMS:
+        return entries[:MAX_ITEMS]
     for table_no, table in enumerate(doc.tables[:100], 1):
         qa_columns: tuple[int, int] | None = None
         if table.rows:
@@ -184,7 +216,8 @@ def _parse_docx(payload: bytes) -> list[ParsedEntry]:
                 if len(cells) > max(qi, ai) and cells[qi] and cells[ai]:
                     entries.append(ParsedEntry("qa", cells[qi], cells[ai], "", f"Tabla {table_no} · fila {row_no}"))
             elif any(cells):
-                entries.extend(_chunks(" | ".join(cells), f"Tabla {table_no} · fila {row_no}"))
+                entries.extend(_chunks(" | ".join(cells), f"Tabla {table_no} · fila {row_no}",
+                                       max_items=MAX_ITEMS - len(entries)))
             if len(entries) >= MAX_ITEMS:
                 return entries[:MAX_ITEMS]
     return entries[:MAX_ITEMS]

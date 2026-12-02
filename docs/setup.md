@@ -88,7 +88,7 @@ Stage 2 only manages local presence. It does not verify authentication or billin
 
 AI-002 Stage 3A adds an **AI generation** section to the isolated capture controls in Windows development Electron. It is independent of the STT provider. **Local Ollama remains the default** and keeps the existing `COPILOT_LLM_ENABLED`, `COPILOT_OLLAMA_MODEL` and `COPILOT_LLM_TIMEOUT_SECONDS` behavior. The standalone browser lab does not expose this section.
 
-**Backend developer gate:** cloud LLM selection is **off by default**. To allow it, set the backend process environment variable `COPILOT_ALLOW_CLOUD_LLM=true` (or `1`) and restart the backend. Only `true` and `1` enable it; a missing value and every other value leave it off. The application never sets this flag during installation or startup. The flag alone sends nothing and does not call any provider: the user must still select DeepSeek, choose an exact model and give separate per-session consent. If the gate is off, the capture controls disable Start for DeepSeek and offer local Ollama instead; `/live/status` reports the gate separately from OS support.
+**No backend switch:** cloud LLM selection does not depend on any environment flag. The earlier developer gate `COPILOT_ALLOW_CLOUD_LLM` was removed; setting it now has no effect. The supported Windows development runtime, explicit selection, an exact model, separate per-session consent and valid local configuration are still required. `/live/status` reports OS support and local readiness only.
 
 To select DeepSeek for a new session:
 
@@ -97,7 +97,7 @@ To select DeepSeek for a new session:
 3. Read the disclosure and select the **separate** cloud-question consent checkbox. The existing audio/STT consent remains separate.
 4. Start transcription. The consent resets after every start and when the LLM provider or model changes.
 
-The token request rejects a missing or non-boolean cloud-question consent, an unsupported model, a non-Windows flow or a disabled backend gate. `llm_consent` is a strict JSON boolean; strings such as `"yes"` and numbers such as `1` are rejected. Omitting it or sending `false` remains the legacy local-Ollama path. The single-use Live grant binds the selected provider/model and consent. No key is stored in the grant, IPC, renderer, SQLite or logs. The DeepSeek adapter is built for that connection only; there is no global active provider and no automatic fallback.
+The token request rejects a missing or non-boolean cloud-question consent, an unsupported model or a non-Windows flow. `llm_consent` is a strict JSON boolean; strings such as `"yes"` and numbers such as `1` are rejected. Omitting it or sending `false` remains the legacy local-Ollama path. The single-use Live grant binds the selected provider/model and consent. No key is stored in the grant, IPC, renderer, SQLite or logs. The DeepSeek adapter is built for that connection only; there is no global active provider and no automatic fallback.
 
 DeepSeek receives only the detected question, the fixed instructions and the current fixed examples for the selected language. It does not receive the full transcript, audio, documents or additional retrieved context. Requests may incur DeepSeek charges. The app does not perform a remote key/status check; a locally configured key may still lack access or balance.
 
@@ -110,7 +110,7 @@ Selection, disclosure and connection binding are implemented. Real provider call
 Imports support XLSX, DOCX, PDF, TXT and Markdown up to 20 MB:
 
 - XLSX imports every complete Q&A pair under the detected header, including `Pregunta (ES)` / `Respuesta (ES)` and `Question (EN)` / `Answer (EN)`. Columns can be non-adjacent; explicit language labels must match. Incomplete row pairs are skipped, never completed with another language's answer. Sheets without a recognized Q&A header produce text fragments.
-- DOCX extracts Q&A tables and paragraph fragments.
+- DOCX extracts Q&A tables and consecutive body paragraphs labelled `Q:`/`A:`, `Question:`/`Answer:` or `Pregunta:`/`Respuesta:`. Both labels must start adjacent paragraphs and carry text; an empty paragraph, table or other block breaks the pair, and only the immediately following paragraph is used as the answer. Unmatched prose stays as fragments.
 - TXT/Markdown recognizes `Q:`/`A:`, `Question:`/`Answer:` or `Pregunta:`/`Respuesta:` blocks. Other content becomes fragments; surrounding prose is not separately indexed when Q&A blocks exist.
 - PDF produces fragments. Encrypted PDFs are rejected, and scanned PDFs need OCR that is not implemented.
 

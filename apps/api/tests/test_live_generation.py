@@ -290,7 +290,6 @@ def test_selected_deepseek_without_valid_key_keeps_documentary_and_never_calls_n
         pytest.fail('Missing/invalid DeepSeek configuration must not create a network client')
 
     monkeypatch.setattr(httpx, 'AsyncClient', forbidden)
-    monkeypatch.setenv('COPILOT_ALLOW_CLOUD_LLM', 'true')
     app = create_app(tmp_path)
     app.state.store.import_document('synthetic.md', b'synthetic',
         [ParsedEntry('qa', 'What is caching?', 'Stored answer.', '', 'Line 1')])
@@ -315,7 +314,6 @@ def test_selected_deepseek_without_valid_key_keeps_documentary_and_never_calls_n
 
 
 def test_deepseek_selection_is_grant_bound_per_connection_and_never_falls_back(tmp_path, monkeypatch):
-    monkeypatch.setenv('COPILOT_ALLOW_CLOUD_LLM', 'true')
     app = create_app(tmp_path)
     local = Provider()
     app.state.generation = GenerationService(local, enabled=True)
