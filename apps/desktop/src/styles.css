@@ -186,3 +186,27 @@ html.live-overlay,html.live-overlay body,html.live-overlay #root{background:tran
 /* At very short effective heights a second sticky band would hide most of the reading area. */
 @media(max-height:360px){.live-workspace-compact .live-header{position:static}}
 @media(max-height:520px){.live-workspace-compact .live-status-redundant{display:none}.live-workspace-compact .live-appearance>summary{padding:7px 12px}.live-workspace-compact .live-current .panel-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0;border:0}}
+/* Import guidance and diagnostics: compact disclosure, readable examples, no card grid. */
+button.upload-zone{width:100%;color:inherit;font:inherit;text-align:center}
+button.upload-zone:disabled{cursor:not-allowed;opacity:.7}
+.import-help{margin:-14px 0 22px;border:1px solid #2c3d56;border-radius:12px;background:#0f1a29;overflow-wrap:anywhere}
+.import-help>summary{padding:13px 16px;color:#c4d4ea;font-size:12px;font-weight:700;cursor:pointer;line-height:1.5}
+.import-help>summary:focus-visible{outline:2px solid #a9a8ff;outline-offset:-3px;border-radius:12px}
+.import-help-body{padding:0 16px 16px;color:#9db0c8;font-size:12px;line-height:1.65}
+.import-help-body p{margin:0 0 10px;max-width:75ch}
+.import-help-body h3{margin:18px 0 6px;color:#dbe6f6;font-size:12px;letter-spacing:0}
+.import-help-body pre{margin:0 0 8px;padding:10px 12px;border:1px solid #2a3b53;border-radius:8px;background:#0a1421;color:#d7e4f5;font:12px/1.6 Consolas,'Cascadia Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.import-help-body pre:focus-visible{outline:2px solid #a9a8ff;outline-offset:2px}
+.import-example-table{width:100%;border-collapse:collapse;margin:0 0 10px;font-size:11px;color:#d7e4f5;table-layout:fixed}
+.import-example-table th,.import-example-table td{border:1px solid #2a3b53;padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.import-example-table th{background:#132033;color:#c4d4ea;font-weight:700}
+.import-example-tables{display:grid;gap:8px;margin-bottom:0}
+.copy-example{margin:0 0 14px;white-space:normal}
+.copy-status{color:#a4e7c4;font-size:11px;overflow-wrap:anywhere}
+.copy-status:empty{margin:0}
+.upload-result{margin-bottom:20px}
+.upload-result[data-empty="true"]{padding:0;margin:0;border:0;background:none;min-height:0}
+.reference-warning{margin:8px 0 0;color:#ffda96;font-size:11px;line-height:1.6;max-width:72ch;overflow-wrap:anywhere}
+.reference-warning strong{display:block;font-size:12px;margin-bottom:4px}
+.reference-warning p{margin:0 0 8px}
+.reference-warning .btn{margin-top:2px;white-space:normal}

@@ -53,7 +53,14 @@ def insert_document(
     except Exception:
         target.unlink(missing_ok=True)
         raise
-    return {"id": document_id, "name": name, "extension": suffix, "entry_count": len(entries)}
+    return {
+        "id": document_id,
+        "name": name,
+        "extension": suffix,
+        "entry_count": len(entries),
+        "qa_count": sum(1 for entry in entries if entry.kind == "qa"),
+        "text_fragment_count": sum(1 for entry in entries if entry.kind == "text"),
+    }
 
 
 class KnowledgeStore:
@@ -134,8 +141,15 @@ class KnowledgeStore:
             return insert_document(db, self.files_dir, name, payload, entries)
 
     def list_documents(self) -> list[dict]:
+        """List stored documents with read-only entry-kind counts for upload diagnostics."""
         with self.connection() as db:
-            rows = db.execute("SELECT id,name,extension,entry_count,imported_at FROM documents ORDER BY imported_at DESC").fetchall()
+            rows = db.execute("""
+                SELECT d.id,d.name,d.extension,d.entry_count,d.imported_at,
+                    COALESCE(SUM(CASE WHEN e.kind='qa' THEN 1 ELSE 0 END),0) AS qa_count,
+                    COALESCE(SUM(CASE WHEN e.kind='text' THEN 1 ELSE 0 END),0) AS text_fragment_count
+                FROM documents d LEFT JOIN entries e ON e.document_id=d.id
+                GROUP BY d.id ORDER BY d.imported_at DESC
+                """).fetchall()
             return [dict(row) for row in rows]
 
     def delete_document(self, doc_id: str) -> bool:

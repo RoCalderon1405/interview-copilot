@@ -3,10 +3,15 @@
 ## Scope and authority
 - **Live Mode** is the primary product; preserve basic Practice Mode unless expansion is approved.
 - The product is a **commercial Windows desktop application**, local-first rather than SaaS. Each user controls their own RAG documents and knowledge base on their machine.
-- The owner and ChatGPT own product research and architecture decisions. Agents implement approved scope and may delegate or review; narrow technical inspection is allowed only to support that implementation. Do not run independent product research or expand scope.
-- Explain trade-offs before material changes. Routine decisions inside an approved task need no repeated permission.
-- Inspect Git branch and working tree first. Never overwrite unrelated work, delete user data, or stage, commit or push without authorization.
-- No new dependencies, services, models/downloads, custom agents, generators, Docker or vector DB services without approval.
+- The owner and ChatGPT own product research and architecture decisions. Do not run independent product research or expand scope.
+- The Director coordinates and reviews work but does not edit files or run commands. It automatically delegates every authorized implementation to the Developer, with no manual agent switch and no second approval.
+- The Developer does not create subagents and performs only the verifications the task requires. A "without delegation" instruction to the Developer does not prevent the Director from assigning that work.
+- Narrow technical inspection is allowed only to support an approved implementation.
+- Never use delegation to bypass a prohibition.
+- Explain trade-offs before material changes.
+- Inspect Git branch and working tree first. Never overwrite unrelated work. Delete user data only with explicit prior authorization.
+- Explicit owner approval is required before installing dependencies, including missing ones, using paid models even when already configured, and making changes outside the approved scope.
+- No new models, services, model downloads, custom agents, generators, Docker or vector DB services without approval.
 
 ## Communication
 - Explain findings, decisions and recommendations in Spanish unless the owner requests another language.
@@ -45,7 +50,7 @@
 - Report changed files, rationale, tests/results, risks and outstanding real-Windows checks. Never claim acceptance without evidence or disclose private transcripts.
 
 ## Git workflow
-- After every implementation task, the Director must review the actual diff, the relevant test results and the working-tree status. Then the Director recommends all five items explicitly: readiness to commit, any boundary or timing concern, one exact English Conventional Commit message, which changed files belong to the commit, and blockers or changes to leave out.
+- After every implementation task, the Director must review the actual diff, the relevant test results and the working-tree status; for small changes a brief review is enough. Then the Director recommends all five items explicitly: readiness to commit, any boundary or timing concern, one exact English Conventional Commit message, which changed files belong to the commit, and blockers or changes to leave out.
 - Prefer small cohesive commits. Do not create commits for incomplete, mixed or unrelated work.
 - The Director and the Developer must never stage, commit, push or modify Git history without explicit owner authorization. A recommendation does not grant that authorization.
 

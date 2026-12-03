@@ -9,7 +9,7 @@ import {LiveWorkspace} from './features/live/LiveWorkspace';
 import {DeepgramSettings} from './features/settings/DeepgramSettings';
 import {DeepSeekSettings} from './features/settings/DeepSeekSettings';
 import {useI18n} from './i18n';
-import type { AnswerResponse, DocumentRecord, Feedback, LiveWindowState, PracticeQuestion, SemanticDocument, SemanticStatus, Session, SessionReport } from './types';
+import type { AnswerResponse, DocumentRecord, Feedback, LiveWindowState, PracticeQuestion, SemanticDocument, SemanticStatus, Session, SessionReport, UploadResult } from './types';
 
 type Page = 'overview' | 'knowledge' | 'practice' | 'live' | 'settings';
 const NAV: { id: Page; label: string; icon: typeof BookOpen }[] = [
@@ -145,12 +145,14 @@ export default function App() {
     } else {setPage(to); setError(''); setNotice('');}
   };
   const showError = (err: unknown) => setError(err instanceof Error ? err.message : 'Error desconocido');
-  const onUpload = async (file: File) => {
+  const onUpload = async (file: File): Promise<UploadResult | null> => {
     setError(''); setNotice('');
-    try { const result = await api.upload(file); setNotice(`${result.name}: ${result.entry_count} entradas importadas.`);
-      if(result.semantic_indexing_error)setError('Documento importado. No se pudo programar la indexación semántica; actualiza su estado y usa Indexar.');
-      await refresh(); }
-    catch(err) { showError(err); }
+    try {
+      const result = await api.upload(file);
+      if(result.semantic_indexing_error && result.qa_count !== 0)setError('Documento importado. No se pudo confirmar la programación de la indexación semántica; actualiza el estado antes de reintentar.');
+      return result;
+    }
+    catch(err) { showError(err); return null; }
   };
   return <div className={`app-layout ${page === 'live' ? 'app-layout-live' : ''} ${compact ? 'app-layout-compact' : ''} ${nativeWindow?.customFrame ? 'app-custom-frame' : ''}`}
     style={{'--overlay-opacity':compact ? nativeWindow?.backgroundOpacity ?? 1 : 1} as CSSProperties}>
@@ -209,10 +211,33 @@ const INDEX_ERRORS: Record<NonNullable<SemanticDocument['error']>, string> = {
   interrupted:'Indexación interrumpida. Los embeddings guardados se conservan; reintenta para completar lo pendiente.',
 };
 
-export function Knowledge({docs,onUpload,refresh,showError,onNotice}: {docs: DocumentRecord[]; onUpload: (file:File)=>Promise<void>; refresh:()=>Promise<void>; showError:(err:unknown)=>void; onNotice:(s:string)=>void}) {
+function countLabel(count: number, singular: string, plural: string) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function ZeroQaText() {
   const {t} = useI18n();
+  return <>
+    <strong>{t('No se detectaron pares Q&A')}</strong>
+    <p>{t('Los fragmentos de texto solo sirven para consulta manual de extractos; Live no los usará como respuestas automáticas.')}</p>
+    <p>{t('Si esperabas pares Q&A, abre la guía de formatos admitidos, corrige el original y vuelve a importarlo.')}</p>
+  </>;
+}
+
+function FormatsButton({onOpenFormats}: {onOpenFormats:()=>void}) {
+  const {t} = useI18n();
+  return <button type="button" className="btn secondary zero-qa-formats" onClick={onOpenFormats}>{t('Ver formatos admitidos')}</button>;
+}
+
+export function Knowledge({docs,onUpload,refresh,showError,onNotice}: {docs: DocumentRecord[]; onUpload: (file:File)=>Promise<UploadResult|null>; refresh:()=>Promise<void>; showError:(err:unknown)=>void; onNotice:(s:string)=>void}) {
+  const {language,t} = useI18n();
+  const en = language === 'en';
   const picker = useRef<HTMLInputElement>(null);
+  const helpRef = useRef<HTMLDetailsElement>(null);
+  const uploadInFlight = useRef(false);
   const [busy,setBusy] = useState(false);
+  const [lastImport,setLastImport] = useState<UploadResult|null>(null);
+  const [copyState,setCopyState] = useState<''|'ok'|'error'>('');
   const [query,setQuery] = useState('');
   const [answer,setAnswer] = useState<AnswerResponse|null>(null);
   const [loading,setLoading] = useState(false);
@@ -259,20 +284,102 @@ export function Knowledge({docs,onUpload,refresh,showError,onNotice}: {docs: Doc
       if(alive.current)setIndexing(null);
     }
   };
-  const select = async (file?: File) => { if (!file) return; setBusy(true); try {await onUpload(file);} finally {setBusy(false);} };
+  const openFormats = () => {
+    const details=helpRef.current;
+    if(!details)return;
+    details.open=true;
+    details.querySelector('summary')?.focus();
+  };
+  const copyExample = async (text:string) => {
+    try {
+      if(!navigator.clipboard?.writeText)throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(text);
+      setCopyState('ok');
+    } catch {
+      setCopyState('error');
+    }
+  };
+  const copyExampleButton = (text:string, label:string) => <button type="button" className="btn secondary copy-example"
+    aria-label={`${t('Copiar ejemplo')}: ${label}`} onClick={()=>void copyExample(text)}>{t('Copiar ejemplo')}</button>;
+  const select = async (file?: File) => {
+    if (!file || uploadInFlight.current) return;
+    uploadInFlight.current=true;
+    setBusy(true);setLastImport(null);
+    try {
+      const result=await onUpload(file);
+      if(result){setLastImport(result);await refresh();}
+    }
+    finally {uploadInFlight.current=false;setBusy(false);}
+  };
   const ask = async () => { if (query.trim().length < 3) return; setLoading(true); try {setAnswer(await api.answer(query.trim()));} catch(err) {showError(err);} finally {setLoading(false);} };
-   const remove = async (id: string) => { if (!window.confirm(t('¿Eliminar este documento y su índice?'))) return; try {await api.deleteDocument(id);onNotice('Documento eliminado.');await refresh();} catch(err) {showError(err);} };
+   const remove = async (id: string) => { if (!window.confirm(t('¿Eliminar este documento y su índice?'))) return; try {await api.deleteDocument(id);setLastImport(prev=>prev && prev.id===id ? null : prev);onNotice('Documento eliminado.');await refresh();} catch(err) {showError(err);} };
+   const missingEmbeddings = !!semantic && !semanticError && semantic.documents.some(doc=>doc.questions>0 && doc.pending>0);
    return <><div className="page-header"><div><div className="eyebrow">{t('KNOWLEDGE MANAGEMENT')}</div><h1>{t('Knowledge Base')}</h1><p className="page-description">{t('Your source of truth for every interview answer.')}</p></div><button className="btn primary" onClick={()=>picker.current?.click()} disabled={busy}><Plus size={17}/> {t('Add documents')}</button></div>
-    <input className="visually-hidden" ref={picker} type="file" accept=".xlsx,.docx,.pdf,.txt,.md" onChange={e=>{void select(e.target.files?.[0]);e.target.value='';}}/>
-      <div className="upload-zone" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void select(e.dataTransfer.files?.[0]);}} onClick={()=>picker.current?.click()} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter') picker.current?.click();}}><div className="upload-icon"><UploadCloud size={27}/></div><strong>{t(busy ? 'Importando documento...' : 'Arrastra un documento o haz clic para elegirlo')}</strong><span>{t('Excel (.xlsx), Word (.docx), PDF, TXT y Markdown · Máximo 20 MB')}</span></div>
+    <input className="visually-hidden" ref={picker} type="file" tabIndex={-1} accept=".xlsx,.docx,.pdf,.txt,.md" onChange={e=>{void select(e.target.files?.[0]);e.target.value='';}}/>
+      <button type="button" className="upload-zone" disabled={busy} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void select(e.dataTransfer.files?.[0]);}} onClick={()=>picker.current?.click()}><span className="upload-icon"><UploadCloud size={27}/></span><strong>{t(busy ? 'Importando documento...' : 'Arrastra un documento o haz clic para elegirlo')}</strong><span>{t('Excel (.xlsx), Word (.docx), PDF, TXT y Markdown · Máximo 20 MB')}</span></button>
+      <div className="availability-notice upload-result" data-severity={lastImport?.qa_count===0?'warning':'success'} data-empty={lastImport ? undefined : 'true'}>
+        {lastImport && (lastImport.qa_count===0?<TriangleAlert aria-hidden="true"/>:<CircleCheck aria-hidden="true"/>)}
+        <div>
+          <div role="status" aria-live="polite" aria-atomic="true">
+            {lastImport && <>
+              <strong>{en?`Imported: ${lastImport.name}`:`Importado: ${lastImport.name}`}</strong>
+              <p>{typeof lastImport.qa_count==='number' && typeof lastImport.text_fragment_count==='number'
+                ? `${countLabel(lastImport.qa_count,en?'Q&A pair':'par Q&A',en?'Q&A pairs':'pares Q&A')} · ${countLabel(lastImport.text_fragment_count,en?'text fragment':'fragmento de texto',en?'text fragments':'fragmentos de texto')}`
+                : `${lastImport.entry_count} ${t('entries')}`}</p>
+              {lastImport.qa_count===0 && <ZeroQaText/>}
+            </>}
+          </div>
+          {lastImport?.qa_count===0 && <FormatsButton onOpenFormats={openFormats}/>}
+        </div>
+      </div>
+      <details className="import-help" ref={helpRef}>
+        <summary>{t('Formatos y ejemplos admitidos')}</summary>
+        <div className="import-help-body">
+          <p>{t('Los pares Q&A alimentan las respuestas exactas y la búsqueda semántica. Los fragmentos de texto extraídos solo sirven para consulta manual de extractos; nunca como respuestas automáticas de Live.')}</p>
+          <p>{t('El texto no emparejado de TXT/Markdown no se conserva por separado cuando se encuentran bloques Q&A. Las filas estructuradas incompletas se omiten.')}</p>
+          <p className="copy-status" role="status" aria-live="polite">{copyState==='ok'?t('Ejemplo copiado.'):copyState==='error'?t('No se pudo copiar. Selecciona el texto del ejemplo y cópialo manualmente.'):''}</p>
+          <h3>{t('Excel (.xlsx)')}</h3>
+          <p>{t('Usa una fila de encabezado con Pregunta y Respuesta (también Question/Answer o sus plurales). Cada par de columnas coincidentes puede aportar un Q&A completo por fila de datos; las filas no vacías anteriores o las hojas sin encabezado reconocido pueden quedar como fragmentos. Se admiten columnas no adyacentes y etiquetas de idioma; ambas sin etiqueta también se emparejan. Las filas incompletas se omiten.')}</p>
+          <table className="import-example-table"><thead><tr><th>Pregunta (ES)</th><th>Respuesta (ES)</th><th>Question (EN)</th><th>Answer (EN)</th></tr></thead><tbody><tr><td>¿Qué es OAuth?</td><td>OAuth es un marco de autorización.</td><td>What is OAuth?</td><td>OAuth is an authorization framework.</td></tr></tbody></table>
+          {copyExampleButton('Pregunta (ES)\tRespuesta (ES)\tQuestion (EN)\tAnswer (EN)\n¿Qué es OAuth?\tOAuth es un marco de autorización.\tWhat is OAuth?\tOAuth is an authorization framework.', t('Excel (.xlsx)'))}
+          <h3>{t('Word (.docx)')}</h3>
+          <p>{t('Tabla con el encabezado en la primera fila y un par por fila en celdas separadas:')}</p>
+          <div className="import-example-tables">
+            <table className="import-example-table"><thead><tr><th>Pregunta</th><th>Respuesta</th></tr></thead><tbody><tr><td>¿Qué es OAuth?</td><td>OAuth es un marco de autorización.</td></tr></tbody></table>
+            <table className="import-example-table"><thead><tr><th>Question</th><th>Answer</th></tr></thead><tbody><tr><td>What is OAuth?</td><td>OAuth is an authorization framework.</td></tr></tbody></table>
+          </div>
+          {copyExampleButton('Pregunta\tRespuesta\n¿Qué es OAuth?\tOAuth es un marco de autorización.\n\nQuestion\tAnswer\nWhat is OAuth?\tOAuth is an authorization framework.', t('Word (.docx): tabla'))}
+          <p>{t('O párrafos de cuerpo adyacentes y separados, cada uno con una etiqueta y texto: Q:, Question: o Pregunta: para la pregunta; A:, Answer: o Respuesta: para la respuesta. Un párrafo vacío, tabla u otro bloque corta el par; solo se usa el párrafo inmediatamente siguiente como respuesta.')}</p>
+          <pre tabIndex={0}><code>{`Pregunta: ¿Qué es OAuth?
+Respuesta: OAuth es un marco de autorización.
+
+Question: What is OAuth?
+Answer: OAuth is an authorization framework.`}</code></pre>
+          {copyExampleButton('Pregunta: ¿Qué es OAuth?\nRespuesta: OAuth es un marco de autorización.\n\nQuestion: What is OAuth?\nAnswer: OAuth is an authorization framework.', t('Word (.docx): párrafos'))}
+          <h3>{t('Texto y Markdown (.txt, .md)')}</h3>
+          <p>{t('Solo se reconocen prefijos planos al inicio de línea con dos puntos: Q:, Pregunta: o Question:, seguidos de A:, Respuesta: o Answer:. Los encabezados o tablas de Markdown no crean pares Q&A. Usa UTF-8.')}</p>
+          <pre tabIndex={0}><code>{`Q: What is OAuth?
+A: OAuth is an authorization framework.
+
+Pregunta: ¿Qué es OAuth?
+Respuesta: OAuth es un marco de autorización.`}</code></pre>
+          {copyExampleButton('Q: What is OAuth?\nA: OAuth is an authorization framework.\n\nPregunta: ¿Qué es OAuth?\nRespuesta: OAuth es un marco de autorización.', t('Texto y Markdown (.txt, .md)'))}
+          <h3>{t('PDF')}</h3>
+          <p>{t('Solo se importa texto extraíble como material de referencia (fragmentos); no hay OCR. Un escaneo compuesto solo por imágenes no produce texto. Los PDF cifrados no son compatibles.')}</p>
+          <p>{t('Si un archivo no genera los pares esperados, corrige el original e importa primero una copia corregida. Un archivo idéntico se rechaza por hash. Eliminar el documento antiguo es solo una última opción explícita: borra sus entradas guardadas, su estado de índice y las respuestas de práctica vinculadas. No elimines una base de trabajo para probar una importación. Los documentos nunca se modifican automáticamente.')}</p>
+        </div>
+      </details>
       <div className="availability-notice" data-severity={semanticError?'warning':'information'} role="status" aria-live="polite" aria-atomic="true">
         {semanticError?<TriangleAlert aria-hidden="true"/>:<Info aria-hidden="true"/>}
         <div><strong>{t(semanticError || !semantic ? 'Indexación automática: sin confirmar' : semantic.automatic_enabled
           ? 'Indexación automática: activada' : 'Indexación automática: desactivada')}</strong>
           <p>{t('Solo se indexan preguntas Q&A sin embeddings. Importar conserva la búsqueda léxica aunque falle el índice semántico.')}</p>
+          <p>{t('Las preguntas exactas están disponibles en Live sin embeddings; la indexación solo añade coincidencias semánticas.')}</p>
           <p>{t(semantic?.automatic_enabled && !semanticError
             ? 'Las nuevas importaciones Q&A se programan automáticamente. Los documentos anteriores siguen bajo control manual. Indexar y Reintentar no descargan modelos.'
-            : 'Activa COPILOT_AUTO_SEMANTIC_INDEX=1 en el backend y reinícialo para automatizar nuevas importaciones. Indexar y Reintentar no descargan modelos.')}</p>
+            : missingEmbeddings
+              ? 'La indexación automática no está activada o no está confirmada en este backend. Puedes indexar manualmente; Indexar y Reintentar no descargan modelos.'
+              : 'La indexación automática no está activada o no está confirmada en este backend. Indexar y Reintentar no descargan modelos.')}</p>
           {semantic?.deferred_for_live && semantic.documents.some(doc=>doc.requested) && <p>{t('Indexación en espera mientras Live está activo. Se reanudará al terminar la captura.')}</p>}
           {semanticError && <p>{t(semanticError)}</p>}
           <button type="button" className="btn secondary" disabled={checking || indexing!==null}
@@ -281,17 +388,26 @@ export function Knowledge({docs,onUpload,refresh,showError,onNotice}: {docs: Doc
       </div>
       <div className="panel"><div className="panel-title"><h2>{t('Imported documents')} <span className="counter">{docs.length}</span></h2><span className="hint">{t('Stored locally')}</span></div>{docs.length ? <div className="document-list">{docs.map(doc=>{
         const state=semanticError?undefined:semantic?.documents.find(item=>item.document_id===doc.id);
-        const StateIcon=state?.state==='failed'?CircleX:state?.state==='completed'?CircleCheck:Clock;
+        const knownQa = typeof doc.qa_count === 'number';
+        const zeroQa = knownQa && doc.qa_count === 0;
+        const noQa = zeroQa || state?.questions === 0;
+        const qaCount = knownQa ? doc.qa_count : state?.questions;
+        const fragmentCount = typeof doc.text_fragment_count === 'number' ? doc.text_fragment_count
+          : state ? Math.max(0, doc.entry_count - state.questions) : undefined;
+        const actionState = state && !noQa && state.pending > 0 ? state : null;
         return <div className="document-row" key={doc.id}><div className="doc-icon">{doc.extension==='.xlsx'?<FileSpreadsheet size={22}/>:<File size={22}/>}</div>
-          <div className="doc-details"><strong>{doc.name}</strong><span>{doc.entry_count} {t('entries')} · {doc.extension.toUpperCase().slice(1)}</span>
-            <div className="semantic-progress" data-state={state?.state} role="status" aria-atomic="true">
-              <StateIcon size={16} aria-hidden="true"/>{state ? <span>{t(state.questions===0?'Sin Q&A para indexar':INDEX_STATES[state.state])}
-                {state.questions>0 && <> · {state.indexed}/{state.questions} Q&A</>}</span>:<span>{t('Estado semántico sin confirmar')}</span>}
-            </div>
-            {state?.error && <p className="semantic-error">{t(INDEX_ERRORS[state.error] ?? INDEX_ERRORS.indexing_failed)}</p>}
-            {state && state.pending>0 && <button type="button" className="btn secondary semantic-index-action"
-              disabled={state.requested || indexing!==null} aria-label={`${t(state.state==='failed'?'Reintentar indexación':'Indexar')}: ${doc.name}`}
-              onClick={()=>void index(doc.id)}>{t(state.state==='failed'?'Reintentar indexación':'Indexar')}</button>}
+          <div className="doc-details"><strong>{doc.name}</strong><span>{qaCount!==undefined && fragmentCount!==undefined
+            ? `${countLabel(qaCount,en?'Q&A pair':'par Q&A',en?'Q&A pairs':'pares Q&A')} · ${countLabel(fragmentCount,en?'text fragment':'fragmento de texto',en?'text fragments':'fragmentos de texto')} · ${doc.extension.toUpperCase().slice(1)}`
+            : `${doc.entry_count} ${t('entries')} · ${doc.extension.toUpperCase().slice(1)}`}</span>
+            {noQa && <div className="reference-warning"><ZeroQaText/><FormatsButton onOpenFormats={openFormats}/></div>}
+            {!noQa && <div className="semantic-progress" data-state={state?.state} role="status" aria-atomic="true">
+              {state ? <>{state.state==='failed'?<CircleX size={16} aria-hidden="true"/>:state.state==='completed'?<CircleCheck size={16} aria-hidden="true"/>:<Clock size={16} aria-hidden="true"/>}<span>{t(INDEX_STATES[state.state])}{state.questions>0 && <> · {state.indexed}/{state.questions} Q&A</>}</span></>
+                : <><Clock size={16} aria-hidden="true"/><span>{t('Estado semántico sin confirmar')}</span></>}
+            </div>}
+            {!noQa && (state?.state==='failed' || state?.error) && <p className="semantic-error">{t(INDEX_ERRORS[state.error ?? 'indexing_failed'] ?? INDEX_ERRORS.indexing_failed)}</p>}
+            {actionState && <button type="button" className="btn secondary semantic-index-action"
+              disabled={actionState.requested || indexing!==null} aria-label={`${t(actionState.state==='failed'?'Reintentar indexación':'Indexar')}: ${doc.name}`}
+              onClick={()=>void index(doc.id)}>{t(actionState.state==='failed'?'Reintentar indexación':'Indexar')}</button>}
           </div><button title={t('Eliminar documento')} className="icon-btn" onClick={()=>void remove(doc.id)}><Trash2 size={17}/></button></div>;
       })}</div>:<EmptyState icon={BookOpen} title={t('No documents yet')} body={t('Upload your first file to start building the knowledge base.')}/>}</div>
      <div className="panel query-panel"><div className="panel-title"><h2>{t('Test your knowledge base')}</h2><span className="hint">{t('Source-grounded retrieval')}</span></div><div className="ask-row"><Search size={19}/><input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')void ask();}} placeholder={t('What is refresh token rotation?')}/><button className="btn primary" disabled={loading||query.trim().length<3} onClick={()=>void ask()}>{t(loading?'Searching...':'Ask')} <Send size={16}/></button></div>{answer && <AnswerCard answer={answer}/>}</div>

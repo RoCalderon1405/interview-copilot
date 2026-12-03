@@ -1,4 +1,7 @@
-export type DocumentRecord = { id: string; name: string; extension: string; entry_count: number; imported_at: string };
+export type DocumentRecord = { id: string; name: string; extension: string; entry_count: number; imported_at: string;
+  qa_count?: number; text_fragment_count?: number };
+export type UploadResult = { id: string; name: string; entry_count: number;
+  qa_count?: number; text_fragment_count?: number; semantic_indexing_error?: 'scheduling_failed' };
 export type SemanticDocument = {
   document_id: string; name: string; questions: number; indexed: number; pending: number;
   state: 'pending' | 'indexing' | 'completed' | 'failed'; requested: boolean;

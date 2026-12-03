@@ -31,47 +31,62 @@ const {DeepgramSettings}=load('../settings/DeepgramSettings.tsx', {'../../api':{
 const {DeepSeekSettings}=load('../settings/DeepSeekSettings.tsx', {'../../i18n':i18n});
 const {default:App, focusScrollDelta} = load('../../App.tsx', {'./api':{api:{}},'./features/live/LiveWorkspace':{LiveWorkspace},'./features/settings/DeepgramSettings':{DeepgramSettings},'./features/settings/DeepSeekSettings':{DeepSeekSettings},'./i18n':i18n});
 const render = item => renderToStaticMarkup(React.createElement(LiveSuggestion,{item}));
+
+function knowledgeHarness({getDocs=()=>[], onUpload=async()=>null, getStatus, fetchImpl, setTimeoutImpl=fn=>fn, clearTimeoutImpl=()=>{}}) {
+  let cursor=0,tree;
+  const slots=[],pendingEffects=[];
+  const hooks={...React,
+    useState(initial){const i=cursor++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v;}];},
+    useRef(initial){const i=cursor++;return slots[i]??(slots[i]={current:initial});},
+    useEffect(effect,deps){const i=cursor++;if(!slots[i] || deps.some((v,j)=>v!==slots[i].deps[j])){
+      pendingEffects.push(()=>{slots[i]?.cleanup?.();slots[i]={deps,cleanup:effect()};});}},
+  };
+  const statusFetch=fetchImpl??(url=>url.endsWith('/semantic/status')
+    ? {ok:true,json:async()=>getStatus()}
+    : {ok:false,status:500,json:async()=>({detail:'unexpected request'})});
+  const {api:knowledgeApi}=load('../../api.ts',{}, {AbortSignal,fetch:statusFetch});
+  const {Knowledge}=load('../../App.tsx',{react:hooks,'./api':{api:knowledgeApi},'./i18n':i18n,
+    './features/live/LiveWorkspace':{LiveWorkspace},'./features/settings/DeepgramSettings':{DeepgramSettings},
+    './features/settings/DeepSeekSettings':{DeepSeekSettings},
+  },{AbortController,setTimeout:setTimeoutImpl,clearTimeout:clearTimeoutImpl});
+  const render=()=>{cursor=0;tree=Knowledge({docs:getDocs(),onUpload,refresh:async()=>{},showError(){},onNotice(){}});
+    const html=renderToStaticMarkup(tree);while(pendingEffects.length)pendingEffects.shift()();return html;};
+  const settle=async()=>{render();await new Promise(setImmediate);render();await new Promise(setImmediate);return render();};
+  const find=(node,predicate)=>{if(!React.isValidElement(node))return;
+    if(predicate(node))return node;
+    for(const child of React.Children.toArray(node.props.children)){const found=find(child,predicate);if(found)return found;}};
+  const findButton=label=>find(tree,node=>node.type==='button' && node.props.children===label);
+  return {render,settle,find,findButton,slots,get tree(){return tree;}};
+}
 test('Knowledge exposes disabled/enabled indexing, EN/ES progress and retry without authorizing downloads; polling is scoped',async()=>{
   try {for(language of ['es','en']) {
     const docs=[{id:'d',name:'qa.md',extension:'.md',entry_count:1,imported_at:''}];
     let status={automatic_enabled:false,worker_active:false,deferred_for_live:false,documents:[{
       document_id:'d',name:'qa.md',questions:1,indexed:0,pending:1,state:'pending',requested:false,error:null,
     }]};
-    let cursor=0,tree,indexCalls=0,lastSignal,hold=false;
-    const slots=[],pendingEffects=[],timers=new Map();let timerId=0;
-    const hooks={...React,
-      useState(initial){const i=cursor++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v;}];},
-      useRef(initial){const i=cursor++;return slots[i]??(slots[i]={current:initial});},
-      useEffect(effect,deps){const i=cursor++;if(!slots[i] || deps.some((v,j)=>v!==slots[i].deps[j])){
-        pendingEffects.push(()=>{slots[i]?.cleanup?.();slots[i]={deps,cleanup:effect()};});}},
-    };
-    const {api:knowledgeApi}=load('../../api.ts',{}, {AbortSignal,fetch:async(url,options)=>{
-      lastSignal=options.signal;
-      if(hold)return new Promise(()=>{});
-      if(url.endsWith('/semantic/index')){
-        assert.deepEqual(JSON.parse(options.body),{document_id:'d',background:true,allow_download:false});
-        indexCalls++;
-        status={...status,documents:[{...status.documents[0],error:null,
-          state:indexCalls===1?'pending':'completed',requested:indexCalls===1,indexed:indexCalls===1?0:1,pending:indexCalls===1?1:0}]};
-      }
-      return {ok:true,json:async()=>status};
-    }});
-    const {Knowledge}=load('../../App.tsx',{react:hooks,'./api':{api:knowledgeApi},'./i18n':i18n,
-      './features/live/LiveWorkspace':{LiveWorkspace},'./features/settings/DeepgramSettings':{DeepgramSettings},
-      './features/settings/DeepSeekSettings':{DeepSeekSettings},
-    },{AbortController,setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id)});
-    const render=()=>{cursor=0;tree=Knowledge({docs,onUpload:async()=>{},refresh:async()=>{},showError(){},onNotice(){}});
-      const html=renderToStaticMarkup(tree);while(pendingEffects.length)pendingEffects.shift()();return html;};
-    const settle=async()=>{render();await new Promise(setImmediate);render();await new Promise(setImmediate);return render();};
-    const find=(node,label)=>{if(!React.isValidElement(node))return;
-      if(node.type==='button' && node.props.children===label)return node;
-      for(const child of React.Children.toArray(node.props.children)){const found=find(child,label);if(found)return found;}};
-    const click=async(label)=>{render();const button=find(tree,label);assert.ok(button,label);assert.notEqual(button.props.disabled,true);
-      await button.props.onClick();return settle();};
-    const tick=async()=>{const [id,fn]=timers.entries().next().value;timers.delete(id);fn();return settle();};
-    let html=await settle();
+    let indexCalls=0,lastSignal,hold=false;
+    const timers=new Map();let timerId=0;
+    const env=knowledgeHarness({
+      getDocs:()=>docs, onUpload:async()=>{},
+      fetchImpl:async(url,options)=>{
+        lastSignal=options.signal;
+        if(hold)return new Promise(()=>{});
+        if(url.endsWith('/semantic/index')){
+          assert.deepEqual(JSON.parse(options.body),{document_id:'d',background:true,allow_download:false});
+          indexCalls++;
+          status={...status,documents:[{...status.documents[0],error:null,
+            state:indexCalls===1?'pending':'completed',requested:indexCalls===1,indexed:indexCalls===1?0:1,pending:indexCalls===1?1:0}]};
+        }
+        return {ok:true,json:async()=>status};
+      },
+      setTimeoutImpl:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeoutImpl:id=>timers.delete(id),
+    });
+    const click=async(label)=>{env.render();const button=env.findButton(label);assert.ok(button,label);assert.notEqual(button.props.disabled,true);
+      await button.props.onClick();return env.settle();};
+    const tick=async()=>{const [id,fn]=timers.entries().next().value;timers.delete(id);fn();return env.settle();};
+    let html=await env.settle();
     assert.match(html,language==='en'?/Automatic indexing: disabled/:/Indexación automática: desactivada/);
-    assert.match(html,/COPILOT_AUTO_SEMANTIC_INDEX=1/);assert.equal(timers.size,0);
+    assert.match(html,language==='en'?/not enabled or confirmed in this backend/:/no está activada o no está confirmada en este backend/);assert.equal(timers.size,0);
     html=await click(language==='en'?'Index':'Indexar');
     assert.match(html,language==='en'?/Indexing pending/:/Indexación pendiente/);assert.equal(timers.size,1);
     status={...status,automatic_enabled:true,documents:[{...status.documents[0],state:'indexing'}]};
@@ -86,9 +101,8 @@ test('Knowledge exposes disabled/enabled indexing, EN/ES progress and retry with
     assert.equal(timers.size,0);
     hold=true;await click(language==='en'?'Refresh status':'Actualizar estado');
     assert.equal(lastSignal.aborted,false);
-    for(const slot of slots)slot?.cleanup?.();
+    for(const slot of env.slots)slot?.cleanup?.();
     assert.equal(lastSignal.aborted,true);assert.equal(timers.size,0);
-    assert.match(translations.window.copilotUi.translate(language,'qa.md: 1 entradas importadas.'),language==='en'?/entries imported/:/entradas importadas/);
   }}finally{language='es';}
 });
 test('native Settings event navigates to the existing Deepgram section in EN/ES and unsubscribes',()=>{
@@ -931,4 +945,70 @@ test('focus guard keeps sticky topbar/header from covering focused main-area con
   assert.equal(focusScrollDelta({top:400,bottom:560},150,520),48); // Below the viewport: reveal the bottom.
   assert.equal(focusScrollDelta({top:500,bottom:900},150,520),350); // Tall control: stop at the safe edge.
   assert.equal(focusScrollDelta({top:150,bottom:512},150,520),0); // Exact boundaries need no movement.
+});
+
+
+test('Knowledge warns immediately about zero Q&A before a list row appears and never offers indexing',async()=>{
+  try {for(language of ['es','en']) {
+    let docs=[];
+    let uploadResult={id:'d',name:'notes.txt',entry_count:2,qa_count:0,text_fragment_count:2};
+    let semanticFails=true;
+    const persisted={automatic_enabled:true,worker_active:false,deferred_for_live:false,questions:0,indexed:0,pending:0,
+      documents:[{document_id:'d',name:'notes.txt',questions:0,indexed:0,pending:0,state:'pending',requested:false,error:null}]};
+    const env=knowledgeHarness({
+      getDocs:()=>docs, onUpload:async()=>uploadResult,
+      fetchImpl:async(url)=>{ if(url.endsWith('/semantic/status')){
+        if(semanticFails)return {ok:false,status:503,json:async()=>({detail:'synthetic offline'})};
+        return {ok:true,json:async()=>persisted};
+      } return {ok:false,status:500,json:async()=>({detail:'unexpected request'})};},
+    });
+    const input=()=>env.find(env.tree,node=>node.type==='input' && node.props.type==='file');
+    let html=await env.settle();
+    input().props.onChange({target:{files:[{name:'notes.txt'}],value:''}});
+    html=await env.settle();
+    assert.match(html,/Imported: notes\.txt|Importado: notes\.txt/);
+    assert.match(html,language==='en'?/0 Q&amp;A pairs/:/0 pares Q&amp;A/);
+    assert.match(html,language==='en'?/No Q&amp;A pairs detected/:/No se detectaron pares Q&amp;A/);
+    assert.match(html,language==='en'?/manual excerpt lookup/:/consulta manual de extractos/);
+    assert.match(html,language==='en'?/View supported formats/:/Ver formatos admitidos/);
+    assert.equal(env.findButton(language==='en'?'Index':'Indexar'),undefined);
+    assert.equal(env.findButton(language==='en'?'Retry indexing':'Reintentar indexación'),undefined);
+    assert.match(html,/<details class="import-help">/);
+    assert.match(html,language==='en'?/Supported formats and examples/:/Formatos y ejemplos admitidos/);
+    assert.match(html,/<th>Pregunta \(ES\)<\/th>/);
+    assert.match(html,/<td>¿Qué es OAuth\?<\/td>/);
+    assert.doesNotMatch(html,/Pregunta \(ES\) \| Respuesta/);
+    assert.match(html,language==='en'?/Q:, Pregunta: or Question:/:/Q:, Pregunta: o Question:/);
+    assert.match(html,language==='en'?/Copy example/:/Copiar ejemplo/);
+    semanticFails=false;docs=[{id:'d',name:'notes.txt',extension:'.txt',entry_count:2,imported_at:'',qa_count:0,text_fragment_count:2}];
+    const refresh=env.findButton(language==='en'?'Refresh status':'Actualizar estado');assert.ok(refresh);refresh.props.onClick();
+    html=await env.settle();
+    assert.match(html,language==='en'?/No Q&amp;A pairs detected/:/No se detectaron pares Q&amp;A/);
+    assert.match(html,language==='en'?/View supported formats/:/Ver formatos admitidos/);
+    assert.equal(env.findButton(language==='en'?'Index':'Indexar'),undefined);
+    docs=[{id:'d',name:'legacy.txt',extension:'.txt',entry_count:1,imported_at:''}];
+    html=await env.settle();
+    assert.match(html,language==='en'?/No Q&amp;A pairs detected/:/No se detectaron pares Q&amp;A/);
+    for(const slot of env.slots)slot?.cleanup?.();
+  }}finally{language='es';}
+});
+
+test('Knowledge shows a persisted zero-Q&A warning without an upload when semantic status is unavailable',async()=>{
+  try {for(language of ['es','en']) {
+    const docs=[{id:'r',name:'reference.txt',extension:'.txt',entry_count:24,imported_at:'',qa_count:0,text_fragment_count:24}];
+    const env=knowledgeHarness({
+      getDocs:()=>docs,
+      fetchImpl:async()=>({ok:false,status:503,json:async()=>({detail:'synthetic offline'})}),
+    });
+    const html=await env.settle();
+    assert.doesNotMatch(html,language==='en'?/Imported:/:/Importado:/);
+    assert.match(html,language==='en'?/No Q&amp;A pairs detected/:/No se detectaron pares Q&amp;A/);
+    assert.match(html,language==='en'?/manual excerpt lookup/:/consulta manual de extractos/);
+    assert.match(html,language==='en'?/View supported formats/:/Ver formatos admitidos/);
+    assert.match(html,language==='en'?/0 Q&amp;A pairs/:/0 pares Q&amp;A/);
+    assert.match(html,language==='en'?/24 text fragments/:/24 fragmentos de texto/);
+    assert.equal(env.findButton(language==='en'?'Index':'Indexar'),undefined);
+    assert.equal(env.findButton(language==='en'?'Retry indexing':'Reintentar indexación'),undefined);
+    for(const slot of env.slots)slot?.cleanup?.();
+  }}finally{language='es';}
 });

@@ -119,7 +119,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if application.state.indexing.automatic_enabled:
+        if application.state.indexing.automatic_enabled and result["qa_count"] > 0:
             try:
                 await asyncio.to_thread(application.state.indexing.request, result["id"])
             except Exception:

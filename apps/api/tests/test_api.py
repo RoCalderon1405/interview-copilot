@@ -211,7 +211,10 @@ def test_docx_consecutive_paragraph_qa_in_all_labels_via_api(client):
     doc.save(stream)
     imported = upload(client, 'pairs.docx', stream.getvalue())
     assert imported.status_code == 201 and imported.json()['entry_count'] == 40
+    assert imported.json()['qa_count'] == 40 and imported.json()['text_fragment_count'] == 0
     document_id = imported.json()['id']
+    listed = next(doc for doc in client.get('/documents').json()['documents'] if doc['id'] == document_id)
+    assert listed['qa_count'] == 40 and listed['text_fragment_count'] == 0
     status = client.get('/semantic/status').json()
     assert status['questions'] == 40 and status['indexed'] == 0
     for index, location in [(0, 'Párrafos · párrafos 1-2'), (1, 'Párrafos · párrafos 3-4'),
@@ -221,6 +224,57 @@ def test_docx_consecutive_paragraph_qa_in_all_labels_via_api(client):
         assert found['source'] == {
             'document_id': document_id, 'document_name': 'pairs.docx', 'location': location,
         }
+
+
+def test_upload_and_list_report_qa_and_reference_counts(client):
+    reference = upload(client, 'reference.txt', b'Reference material about token rotation.')
+    assert reference.status_code == 201
+    assert reference.json()['entry_count'] == 1
+    assert reference.json()['qa_count'] == 0 and reference.json()['text_fragment_count'] == 1
+
+    doc = Document()
+    doc.add_paragraph('Reference prose that stays available for manual lookup.')
+    doc.add_paragraph('Q: What is a mutex?')
+    doc.add_paragraph('A: A mutex guards shared state.')
+    stream = io.BytesIO()
+    doc.save(stream)
+    mixed = upload(client, 'mixed.docx', stream.getvalue())
+    assert mixed.status_code == 201
+    assert mixed.json()['entry_count'] == 2
+    assert mixed.json()['qa_count'] == 1 and mixed.json()['text_fragment_count'] == 1
+
+    listed = {doc['name']: doc for doc in client.get('/documents').json()['documents']}
+    assert (listed['reference.txt']['qa_count'], listed['reference.txt']['text_fragment_count']) == (0, 1)
+    assert (listed['mixed.docx']['qa_count'], listed['mixed.docx']['text_fragment_count']) == (1, 1)
+
+
+def test_zero_qa_upload_does_not_schedule_automatic_indexing(tmp_path, monkeypatch):
+    monkeypatch.setenv('COPILOT_AUTO_SEMANTIC_INDEX', '1')
+    app = create_app(tmp_path)
+    scheduled: list[str] = []
+    monkeypatch.setattr(app.state.indexing, 'request', lambda document_id: scheduled.append(document_id))
+    with TestClient(app) as client:
+        fragment = upload(client, 'reference.txt', b'Reference material without Q&A pairs.')
+        assert fragment.status_code == 201 and scheduled == []
+        imported = upload(client, 'new.md', b'Q: What is authorization?\nA: Authorization grants permissions.')
+        assert imported.status_code == 201 and scheduled == [imported.json()['id']]
+
+
+def test_scheduling_failure_is_reported_separately_from_stored_index_state(tmp_path, monkeypatch):
+    monkeypatch.setenv('COPILOT_AUTO_SEMANTIC_INDEX', '1')
+    app = create_app(tmp_path)
+
+    def fail_scheduling(_document_id: str) -> None:
+        raise RuntimeError('synthetic scheduling failure')
+
+    monkeypatch.setattr(app.state.indexing, 'request', fail_scheduling)
+    with TestClient(app) as client:
+        imported = upload(client, 'new.md', b'Q: What is authorization?\nA: Authorization grants permissions.')
+        assert imported.status_code == 201
+        assert imported.json()['qa_count'] == 1
+        assert imported.json()['semantic_indexing_error'] == 'scheduling_failed'
+        state = client.get('/semantic/status').json()['documents'][0]
+        assert state['state'] == 'pending' and state['error'] is None and state['requested'] is False
 
 
 def test_docx_mixed_paragraph_pairs_keep_prose_and_never_cross_a_block():
