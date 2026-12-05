@@ -1,6 +1,7 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "director",
+  "plugins": ["superpowers@git+https://github.com/obra/superpowers.git#v7.0.2"],
   "agents": {
     "director": {
       "description": "Plan, make architecture decisions, delegate to Developer, and perform final code review without editing files or running commands.",
