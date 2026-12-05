@@ -9,6 +9,8 @@ Interview Copilot is a desktop application for technical interview preparation a
 ![SQLite and FTS5](docs/images/badges/storage.svg)
 
 > **Windows development preview.** Live system-audio capture is development-only; packaged capture is disabled. Integrated Windows and conferencing acceptance remains incomplete. This is not a production-ready release.
+>
+> **Planned private beta (invited guests).** See the [BETA-001 plan](docs/roadmap.md#beta-001--private-windows-beta-closes-this-version-planned-top-priority). No installer is announced or available, and the setup below remains development-only.
 
 [Features](#implemented-features) · [Screenshots](#live-workspace) · [Architecture](#architecture) · [Quick start](#windows-setup-cmd) · [Privacy](#privacy-security-and-limitations)
 
