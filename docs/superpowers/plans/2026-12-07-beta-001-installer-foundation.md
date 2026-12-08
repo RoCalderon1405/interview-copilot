@@ -272,28 +272,46 @@ Do not stage or commit. State that real Windows termination is not established b
 
 ---
 
-### Task 3: Electron wiring after the launch contract is approved
+### Task 3: Electron wiring after the D1 launch contract is approved
 
-**Status:** BLOCKED. Requires decision D1 and the approved launch contract. No temporary environment override and no fixed-port readiness. Do not start from this plan alone.
+**Status:** BLOCKED. D1 below is **PROPOSED, NOT APPROVED**, and the approved packaged runtime specification does not exist yet. No temporary environment override and no fixed-port readiness. Do not start from this plan alone and do not change the current packaged behavior before approval.
+
+**D1 proposed launch contract (2026-12-07) — PROPOSED, NOT APPROVED**
+
+- Lifecycle: use the existing `createOwnedChild` from `apps/desktop/electron/backend.cjs` (the actual export; the earlier `startOwnedChild()` name was illustrative). No new module, code-only placeholder or parallel abstraction.
+- Development: the compiled/development default is unchanged. No spec is read, no child is spawned and the Vite window opens as today.
+- Launch specification: only in packaged mode, from an app-controlled packaged runtime source approved with D3. D1 does not choose the executable path, arguments, working directory, environment or readiness implementation, and it authorizes no package or runtime choice. No environment override, fixed URL, HTTP probe or security change is introduced by D1.
+- Startup: once wired, the owned backend child must be ready before the packaged UI window is created. `main.cjs` calls `createOwnedChild(...).start()` before `createWindow()` and creates the window only for `{ok:true}`.
+- Failure: once wired, a startup failure shows one fixed localized (EN/ES) message, creates no app window and quits.
+- Teardown: once wired, app quit and window-close share one bounded `stop()`; repeated quit/close reuses the same promise and issues no second kill request. An unobserved exit remains an explicit failure (`exit_unconfirmed`) and is never reported as `stopped`.
+
+**D1/D3 compatibility (PROPOSED, NOT APPROVED):** D1 stays runtime-agnostic; the D3 proposal below supplies the packaged runtime source and layout D1 requires. A combined D1+D3 decision can unlock the Task 3 wiring block. D2 (HTTP/auth) remains pending, so that decision would not make the packaged UI functional or choose an origin, header or credential mechanism.
 
 **Files (only after approval):**
 - Modify: `apps/desktop/electron/main.cjs`
 - Modify: `apps/desktop/electron/main.test.cjs`
 
 **Interfaces to ratify before coding:**
-- The launch contract supplies executable, arguments, working directory, environment and an instance-bound `readiness(instance)`.
-- `main.cjs` calls `startOwnedChild()` before `createWindow()` and awaits readiness. On failure it shows one fixed error and quits without creating the window.
-- `before-quit` and `window-all-closed` await one `stop()`; a second quit does not issue another kill request.
-- No `COPILOT_OWN_BACKEND`, `COPILOT_BACKEND_LAUNCH` or hard-coded health URL is introduced.
+- The approved launch contract supplies the packaged executable, arguments, working directory, environment and instance-bound readiness. D1 requires this source; it does not define it.
+- `main.cjs` imports `createOwnedChild` from `./backend.cjs` and calls `start()` before `createWindow()`. On failure it shows one fixed localized message and quits without creating the window.
+- `before-quit` and `window-all-closed` share one bounded `stop()`; a second quit does not issue another kill request and an unconfirmed exit is not mapped to `stopped`.
+- No `COPILOT_OWN_BACKEND`, `COPILOT_BACKEND_LAUNCH`, hard-coded health URL, environment override or security/HTTP contract change is introduced.
+
+**Inspection evidence (2026-12-07 — Tasks 1–2):**
+- `backend.cjs`, `backend.test.cjs` and the `test:electron` change were verified only as uncommitted files in the isolated `beta-001-backend-lifecycle` worktree at inspection. They are not present in the inspected commit `a38a581`; the worktree is detached at `24cd15b`.
+- Prior fake-process tests establish the module contract, not real Windows child spawn, readiness, termination or installer behavior. Runtime behavior remains PENDING VALIDATION.
+
+**Revised verification (2026-12-07):** the named `beta-001-backend-lifecycle` worktree is clean at commit `f453157`, which contains `backend.cjs`, `backend.test.cjs` (32 tests at inspection) and the `test:electron` registration. The earlier detached/uncommitted note is retained as historical evidence and is now stale. These tests remain fake-process only; no real child, port or Windows behavior is proven.
 
 **Required tests after approval:**
-- Development default is unchanged: no child is spawned, no launch contract is read and the Vite window opens.
-- Approved packaged launch starts one owned child before the window and readiness is bound to that child.
-- Startup failure shows one fixed error, quits and creates no window.
-- Quit and window close stop once; an unconfirmed exit remains an explicit error, not `stopped`.
+- Development default is unchanged: no child is spawned, no launch specification is read and the Vite window opens.
+- Approved packaged launch starts one owned child before the window; readiness is bound to that child and the window appears only after ready.
+- Startup failure shows one fixed EN/ES message, creates no app window and quits.
+- App quit and window close share one bounded stop; repeated quit/close issues one kill request.
+- An unconfirmed exit remains explicit (`exit_unconfirmed`, phase not `stopped`).
 - Existing `packaged renderer cannot open Vite-origin capture window` and main-renderer media-denial tests still pass.
 
-**Why blocked:** The packaged executable layout and instance readiness belong to the same-origin launch contract and packaging decision. Choosing them here would decide an unapproved runtime contract.
+**Why blocked:** D1 is proposed only; the packaged runtime source and instance readiness are not approved. Choosing them here would decide an unapproved runtime contract and change packaged behavior. D2 (same-origin loopback/credential) and D3 (packaging/runtime layout) remain pending.
 
 ---
 
@@ -324,9 +342,37 @@ Do not stage or commit. State that real Windows termination is not established b
 
 ---
 
+### D3 proposed backend runtime and installation layout (2026-12-07) — PROPOSED, NOT APPROVED
+
+This is a decision proposal for Task 5. It selects no installer tool, build command, package version or dependency. No build or install is authorized.
+
+**Preferred shape (proposal):** one standalone Windows x64 backend executable in a private installed `resources` subfolder, with its runtime DLLs and package files beside it (one folder, not a single-file archive extracted on every launch). The folder is read-only product content during normal use. A one-folder layout keeps the launch path stable and avoids per-launch extraction into a temporary directory; the trade-off is more files to sign and scan. An installer may compress them on disk, but the installed result is one folder. Starting this runtime performs no implicit model or dependency download, no audio capture and no cloud request; CV remains out of scope.
+
+**Exact proposed paths (relative to the installed root):**
+- Frontend: `resources\app.asar\dist\` — the existing compiled Vite output; `main.cjs` already resolves `../dist/index.html` from `resources\app.asar\electron`.
+- Backend: `resources\backend\interview-copilot-backend.exe` — the single owned launch target.
+- Backend dependencies: `resources\backend\` — runtime DLLs and package directories beside the executable; final filenames come from the approved build tool.
+- User data: `%LOCALAPPDATA%\InterviewCopilot` (or `COPILOT_DATA_DIR`) — outside the installation; never written under `resources` or the install root.
+
+These paths assume the standard Electron `app.asar` plus `resources` layout. If the approved tool cannot produce them, that is a recorded deviation, not a silent change.
+
+**Embedded CPython — considered and not preferred for this slice.** Shipping an embeddable CPython distribution (`python.exe`, its DLLs, site configuration, wheels and a launcher) beside the app would also avoid per-launch extraction and keep the interpreter private. It adds a second bootstrap and layout to maintain, and it still requires every native wheel beside it. For this slice, one standalone backend executable built from the app is the smaller integration surface and gives `createOwnedChild` one process to own. This is a preference, not a measured performance claim; a Windows x64 build must still prove it.
+
+**Port and readiness (proposal):** the backend binds an OS-assigned port on `127.0.0.1` and never uses the development fixed `8765`. Readiness is a bounded launch handshake emitted by the owned child to its parent over a private parent-child channel, not an unauthenticated fixed-port `/health` request. The handshake carries only what the parent needs to identify the launched instance (for example the assigned loopback port); it carries no secret, credential, private content or document data, and nothing sensitive is passed in arguments or logged.
+
+**Seam impact:** `apps/desktop/electron/backend.cjs:createOwnedChild` currently spawns with `stdio: 'ignore'` (around line 334). A stdio handshake therefore requires amending that seam under an explicit, narrowly approved contract in a later code block; it is not changed here. If approved, the seam change must stay compatibility-safe for the existing tests and must not add a fixed URL probe.
+
+**Still open:** D2 (same-origin HTTP/UI/auth mechanism) is not decided. D3 does not choose whether the backend serves the frontend, how routes are authenticated or what headers are used.
+
+**Combined decision to unlock Task 3 wiring (proposal):** record one owner decision that approves D1 as proposed and approves this D3 runtime layout and stdio handshake as the packaged runtime source, authorizing only the Task 3 Electron wiring block next. It would not approve an installer tool, a build, D2, packaged capture, downloads, cloud or CV.
+
+**Candidate tools:** none selected or approved. Existing checked-in evidence does not name a packaging or build tool, so this plan does not guess one, its version or its licence. Task 5 remains blocked until the owner names and approves the tool and the build.
+
+---
+
 ### Task 5: Package the runtime and build the Windows x64 installer
 
-**Status:** BLOCKED. Requires decision D3 (packaging tool/runtime/dependency). Model inclusion is out of scope for this block and is not decided here. No tool is chosen here.
+**Status:** BLOCKED. D3 above is **PROPOSED, NOT APPROVED**; the installer tool and any package/build are separately gated. Model inclusion is out of scope for this block and is not decided here. No tool is chosen here.
 
 **Decision record required before any command:**
 - Packaging tool and version, with licence and maintenance status.
@@ -365,9 +411,9 @@ Do not stage or commit. State that real Windows termination is not established b
 
 | ID | Decision | Needed by | Recommendation |
 |---|---|---|---|
-| D1 | Ratify the owned-child launch contract and Electron wiring | Task 3 | Approve the contract first; it needs no new dependency |
+| D1 | Propose (not approve) the owned-child launch contract and Electron wiring: real `createOwnedChild`, development unchanged, approved packaged runtime source required before wiring | Task 3 | Record D1 as proposed; do not wire or change packaged behavior until D1 and the D3 runtime source are approved |
 | D2 | Ratify same-origin loopback UI/API, OS-assigned port and main-process-held launch credential | Task 4 | Approve only after reviewing the contract change to `apps/desktop/src/api.ts` and FastAPI origin rules |
-| D3 | Approve packaging tool, backend runtime layout, native dependencies and elevation behavior | Task 5 | Do not choose now; record the comparison and install cost first |
+| D3 | Propose (not approve) the backend runtime and install layout: one-folder standalone x64 backend under `resources\backend\`, frontend under `resources\app.asar\dist\`, OS-assigned port, owned-child handshake readiness; installer tool and build still gated | Task 5; runtime source for Task 3 | Record the proposed layout; no tool, version, dependency or build is approved |
 | D4 | Approve bundled Vosk capture | Separate block | Not part of this plan |
 | D5 | Authorize real Windows acceptance and any later publish | Task 6 | Acceptance only; publishing stays separately gated |
 
