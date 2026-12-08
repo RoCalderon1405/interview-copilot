@@ -51,9 +51,10 @@
     "refuter-tests"
   ],
   "ownSkills": [],
-  "catalogVersion": "4.2.3",
+  "catalogVersion": "4.2.4",
   "tier": null,
   "optOuts": [
+    "knowledge-sync",
     "trunk-open"
   ],
   "gitPermissions": true,
