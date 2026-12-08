@@ -205,6 +205,59 @@ Before any cloud LLM request, the user must select that provider explicitly and 
 
 Usage and cost display is planned as **estimated** from reported usage when available, not a provider bill; missing usage is shown as unknown. Stage 3A adds no usage/cost telemetry. See [roadmap](roadmap.md#ai-002--stages-12-and-3a-implemented-remaining-stage-3-planned-cloud-llm-byok).
 
+<!-- BETA-001 internal installer foundation — proposed design, 2026-12-04 -->
+## BETA-001 — Internal installer foundation (PROPOSED DESIGN)
+
+**Status: PROPOSED DESIGN only, pending owner review; not implemented and not an implementation plan.** This documents the first owner-approved block of [BETA-001](roadmap.md#beta-001--private-windows-beta-closes-this-version-planned-top-priority): install, start and close the desktop app with its local backend, load one non-private example, and run one manual exact search that returns an answer with source. Packaged capture is excluded until its own separately approved block. The registered BETA-001 requirements, audio consent, renderer sandbox, origin restrictions and IPC boundaries are unchanged; this section does not authorize packaging, tool selection, dependencies, downloads or distribution.
+
+### Owner decision vs. proposals pending ratification
+
+**Owner-approved (2026-12-04):**
+- Separate the installer from capture: this block covers only app plus local backend lifecycle, a non-private example and manual exact retrieval with source; packaged capture is deferred to its own block.
+- The beta stays private/invited; this design promises no delivery, publishing or distribution.
+
+**Technical proposals pending ratification:** the runtime shape, trust boundary, lifecycle ownership and phase criteria below, unless stated otherwise.
+
+### Proposed runtime shape (Windows x64)
+
+- A Windows x64 installer that ships the compiled Electron/React app and a standalone FastAPI runtime.
+- The base test must not require Vite, a separate Python or Node install, a terminal, an API key, a model download or external network.
+- Prefer per-user installation without elevation; if the packaging tool requires elevation, treat it as a deviation to confirm with the owner, not an assumption.
+- Installation stays separate from per-user writable data. Do not package or auto-migrate development data; updates must preserve user data; verify with a non-private fixture.
+
+### Proposed process lifecycle (Electron-owned)
+
+- Electron owns startup: it starts its own backend, waits for readiness, and reports a clear error instead of adopting a foreign process when startup fails or the port is occupied.
+- Electron tears down only the process it started; closing must not leave an orphan backend.
+- No private content in logs.
+
+### Proposed packaged trust boundary (pending ratification)
+
+- Keep the existing app HTTP contract.
+- Serve the compiled UI/API from a private loopback origin with an OS-assigned port.
+- Add startup identity and ephemeral per-launch authorization for private routes, restricted to the Electron session/window. Authorization material stays outside the renderer, URLs and logs, and is not passed as an IPC credential.
+- Do not allow `null` origins or weaken CORS/IPC. The development environment is unchanged. Loopback origin is distinct from authentication.
+- **Alternative if the loopback proposal fails review:** a typed Electron IPC channel as the single bridge to the private backend, with no mixed routes. It reduces renderer exposure but requires adapting clients and more contracts.
+
+### Proposed phase criteria (to be designed and tested later)
+
+- Tests designed for startup, startup identity, failure and teardown, plus separation between install and user data.
+- Unauthorized access to the private API is rejected.
+- Capture stays blocked in the packaged app.
+- Development mode has no regression.
+
+### Future manual acceptance (not evidence yet)
+
+- Clean Windows x64: install and start without a toolchain or terminal.
+- Import a synthetic example and get an exact answer with source.
+- Close without an orphan backend.
+- An update preserves the example data where applicable.
+
+### Not authorized here
+
+- No packaging tool choice, install, download, external network use or dependency commitment; any new one needs approval.
+- Do not enable capture, packaged Vosk Live, CV/Ollama, cloud providers, automatic indexing, publishing or auto-update; do not promise beta delivery.
+
 ## Approved direction — incremental refactoring
 
 Progressively separate backend responsibilities into:
