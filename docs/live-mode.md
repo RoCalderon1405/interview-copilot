@@ -7,6 +7,14 @@
 
 **NOT YET VALIDATED:** end-of-speech timing and time to first partial, p50/p95 over repeatable sessions, English question precision/recall, Spanish human audio, provider stop/restart and failure cases, original Vosk/Faster-Whisper regression, cloud costs/metering, actual conference behavior and packaged production use. At that observation the UI contained the inaccurate cloud label "STT local · Live"; UI-001 below replaces that assumption with a reported-provider/pending label. No complete Windows acceptance is claimed. Further work is tracked exclusively in the [roadmap](roadmap.md), not a separate task list here.
 
+## BETA-001 — installed x64 candidate smoke evidence (2026-12-08)
+
+**PARTIALLY VALIDATED, owner-confirmed on the existing Windows machine.** The updated/opened unsigned x64 internal settings candidate had SHA-256 `3BD57A913DA3EC7756D59106917F47804DF5CB1A13DD458FF7B3DD13DF28ABA5`. Settings showed one informational ES notice; no provider errors were observed. The owner imported the synthetic `prueba-beta.md` containing one Q&A and manually matched `FARO-271`, with source line 1. Closing and reopening produced the same result without reimporting.
+
+The semantic index model/runtime was unavailable. No model was downloaded, and this was not a blocker for the manual exact/source result. This evidence is from the installed candidate; it is distinct from the earlier unpacked smoke evidence. It does not establish a clean-Windows install, backend-process teardown from the installed app, upgrade-data preservation, general beta readiness or a release claim. It also does not establish packaged Vosk EN/ES capture.
+
+**Next owner validation:** on the same candidate, use a clean Windows x64 standard-user machine without Python, Node or API keys. Install, import and answer the synthetic example with its source. Close and verify the owned backend is gone, reopen and repeat without reimporting. Subsequent Vosk EN/ES and CV-001 gates remain required; this evidence does not close them.
+
 ## Bilingual XLSX and sticky topbar
 
 **IMPLEMENTED / FOCUSED AUTOMATED AND SYNTHETIC VISUAL CHECKS VALIDATED; OWNER WINDOWS ACCEPTANCE PENDING.** XLSX now imports all complete language-matched ES/EN pairs, including non-adjacent columns, and preserves original files plus sheet/row/columns/declared-language provenance. Query wording selects documentary language independently of the interface. Exact priority, topical guards, semantic score/margin abstention, SQLite/FTS5 and separate unverified Ollama fallback remain. The additive nullable language field does not reparse old documents or rewrite existing vectors. Unknown legacy answer language is not certified; see [safe reimport and detection limits](setup.md#bilingual-evidence-and-safe-legacy-xlsx-reimport).

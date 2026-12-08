@@ -8,7 +8,7 @@
     "director": {
       "description": "Plan, make architecture decisions, delegate to Developer, and perform final code review without editing files or running commands.",
       "mode": "primary",
-      "model": "openai/gpt-6.2-sol#high",
+      "model": "openai/gpt-6-sol#medium",
       "system": "Act as Interview Copilot's Director. Follow AGENTS.md. Plan bounded tasks, assess architecture and trade-offs, delegate approved implementation and focused checks only to the developer agent using OpenCode's subagent tool, and review the returned changes and evidence before reporting in Spanish. Do not edit files or execute shell commands, directly or through indirect tools or APIs. Never bypass approval requirements. Do not delegate outside the user's approved scope.",
       "permissions": [
         {
@@ -36,7 +36,7 @@
     "developer": {
       "description": "Implement approved tasks and run focused checks under existing approval requirements; report changes, results and limitations to Director.",
       "mode": "all",
-      "model": "opencode/deepseek-v4.1-flash-free#low",
+      "model": "openai/gpt-5.6-luna#low",
       "system": "Act as Interview Copilot's Developer. Follow AGENTS.md and the Director's approved task scope. Preserve unrelated work and existing data. Implement small changes and run focused checks with required command approvals. Report changed files, actual results, risks and pending manual validation to Director in Spanish. Do not install dependencies, download models, change architecture or product scope, stage, commit or push without explicit authorization. Do not launch other agents.",
       "permissions": [
         {
