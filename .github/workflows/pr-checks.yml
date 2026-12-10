@@ -1,0 +1,57 @@
+name: PR checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  api-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Test PR workflow wiring
+        run: python tools/ci/test_pr_workflow.py
+      - name: Install declared API test dependencies
+        run: python -m pip install -r apps/api/requirements-dev.txt
+      - name: Run API tests
+        working-directory: apps/api
+        run: python -m pytest
+
+  desktop-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Install declared desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Run Electron tests
+        working-directory: apps/desktop
+        run: npm run test:electron
+      - name: Run UI tests
+        working-directory: apps/desktop
+        run: npm run test:ui
+      - name: Run audio tests
+        working-directory: apps/desktop
+        run: npm run test:audio
+      - name: Check Electron JavaScript
+        working-directory: apps/desktop
+        run: npm run lint:electron
+      - name: Build desktop renderer
+        working-directory: apps/desktop
+        run: npm run build

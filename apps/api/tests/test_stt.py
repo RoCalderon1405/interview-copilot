@@ -220,7 +220,7 @@ def token(client, language="en-US", provider="faster-whisper"):
     return sid, response.json()["token"]
 
 
-def test_provider_status_defaults_and_unavailable_or_unsupported_selection(tmp_path):
+def test_provider_status_defaults_and_unavailable_or_unsupported_selection(tmp_path, monkeypatch):
     app = create_app(tmp_path)
     app.state.live.whisper = FakeWhisper(available=False)
     with TestClient(app) as client:
@@ -232,8 +232,12 @@ def test_provider_status_defaults_and_unavailable_or_unsupported_selection(tmp_p
             response = client.post(f"/sessions/{sid}/live-token",
                                    json={"language": "en-US", "provider": provider, "consent": True})
             assert response.status_code == expected
-        default = client.post(f"/sessions/{sid}/live-token", json={"language": "en-US", "consent": True}).json()
-        assert default["provider"] == "vosk"
+        # This assertion checks default selection, not local Vosk installation.
+        monkeypatch.setattr(app.state.live.models, "availability",
+                            lambda: {"languages": {"en-US": {"available": True}}})
+        response = client.post(f"/sessions/{sid}/live-token", json={"language": "en-US", "consent": True})
+        assert response.status_code == 200, response.text
+        assert response.json()["provider"] == "vosk"
 
 
 @pytest.mark.parametrize("field,value,code", [("provider", "vosk", "provider_mismatch"),

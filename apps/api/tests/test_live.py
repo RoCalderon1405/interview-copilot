@@ -87,7 +87,8 @@ class FakeModelCache:
 
 @pytest.fixture
 def client(tmp_path):
-    with TestClient(create_app(tmp_path)) as c:
+    app, _fake = fake_client(tmp_path)
+    with TestClient(app) as c:
         yield c
 
 
@@ -434,8 +435,9 @@ def test_token_is_not_persisted_to_sqlite(client, tmp_path):
 # --- HTTP validation and status ---------------------------------------------
 
 
-def test_live_status_reports_availability_without_paths(client):
-    response = client.get("/live/status")
+def test_live_status_reports_availability_without_paths(tmp_path):
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.get("/live/status")
     assert response.status_code == 200
     payload = response.json()
     assert payload["provider"] == "vosk"
@@ -459,6 +461,20 @@ def test_status_explains_missing_models_without_paths(tmp_path, monkeypatch):
     monkeypatch.setattr("app.infrastructure.vosk._vosk_installed", lambda: False)
     assert cache.availability()["runtime_installed"] is False
     assert cache.availability()["available"] is False
+
+
+def test_live_token_rejects_missing_vosk_model_without_fallback(tmp_path):
+    app = create_app(tmp_path)
+    app.state.live.models = VoskModelCache(models_root=tmp_path / "missing-models")
+    with TestClient(app) as client:
+        session_id = client.post("/sessions", json={"mode": "live"}).json()["id"]
+        response = client.post(
+            f"/sessions/{session_id}/live-token",
+            json={"language": "en-US", "consent": True},
+        )
+        assert response.status_code == 503
+        assert "vosk" in response.json()["detail"]
+        assert "no automatic fallback" in response.json()["detail"]
 
 
 def test_live_token_requires_live_unfinished_session_and_consent(client):
@@ -564,7 +580,7 @@ def test_ws_token_cannot_be_replayed(tmp_path):
 def test_ws_token_expiry_is_enforced(tmp_path):
     now = [0.0]
     app = create_app(tmp_path)
-    app.state.live = LiveRuntime(clock=lambda: now[0])
+    app.state.live = LiveRuntime(models=FakeModelCache(), clock=lambda: now[0])
     with TestClient(app) as client:
         _session_id, token = create_live(client)
         now[0] = 30.0
